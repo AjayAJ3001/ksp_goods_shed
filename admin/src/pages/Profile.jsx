@@ -61,7 +61,7 @@ export default function Profile() {
         <Link to="/parties">Parties and units</Link>
         <Link to="/rr-master">Upload RR Master</Link>
         {user.role === 'owner' && <Link to="/managers">Managers</Link>}
-        {user.role === 'owner' && <Link to="/audit">Audit log</Link>}
+        {<Link to="/audit">Audit log</Link>}
         <button type="button" onClick={logout}>Log out</button>
       </div>
     </div>

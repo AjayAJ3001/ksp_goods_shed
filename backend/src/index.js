@@ -126,15 +126,14 @@ async function setsByReceipt(receiptIds) {
     pool.query(
       `SELECT w.receipt_id, w.shed_no AS set_no,
               SUM(w.article_count)::int AS total_bags,
-              COALESCE(MAX(used.used_bags), 0)::int AS used_bags
+              COALESCE(SUM(used.used_bags), 0)::int AS used_bags
        FROM wagons w
+       -- A set's taken bags are the bags taken from its wagons, so set and wagon balances always agree.
        LEFT JOIN (
-         SELECT t.receipt_id, l.set_no::text AS set_no, SUM(l.bags)::int AS used_bags
+         SELECT l.wagon_id, SUM(l.bags)::int AS used_bags
          FROM loads l
-         JOIN trucks t ON t.id = l.truck_id
-         WHERE t.receipt_id = ANY($1::int[])
-         GROUP BY t.receipt_id, l.set_no
-       ) used ON used.receipt_id = w.receipt_id AND used.set_no = w.shed_no
+         GROUP BY l.wagon_id
+       ) used ON used.wagon_id = w.id
        WHERE w.receipt_id = ANY($1::int[])
        GROUP BY w.receipt_id, w.shed_no
        ORDER BY w.receipt_id,
@@ -193,6 +192,34 @@ async function wagonsFor(receiptId) {
     [receiptId]
   );
   return result.rows.map(mapWagon);
+}
+
+function rrLineKey(fields) {
+  return `RR No: ${fields.rrNo || ''} RR Date: ${fields.rrDate || ''} FNR: ${fields.fnr || ''} Station From: ${fields.stationFrom || ''} Station To: ${fields.stationTo || ''}`
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+/** An RR is a duplicate when its full RR line (RR No, RR Date, FNR, Station From, Station To) matches a saved RR. */
+async function findDuplicateLine(parsed) {
+  const result = await pool.query(`${receiptSelect} WHERE UPPER(TRIM(r.rr_no)) = UPPER(TRIM($1))`, [parsed.rrNo]);
+  const wanted = rrLineKey({ ...parsed, rrDate: String(parsed.rrDate || '').replace(/[/.]/g, '-') });
+  const row = result.rows.find((item) => rrLineKey({
+    rrNo: item.rr_no,
+    rrDate: item.rr_date,
+    fnr: item.fnr,
+    stationFrom: item.station_from,
+    stationTo: item.station_to,
+  }) === wanted);
+  return row || null;
+}
+
+function duplicateRrMessage(row) {
+  const when = new Date(row.uploaded_at).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+  return `Duplicate RR. RR No ${row.rr_no} with the same RR line is already uploaded (${when} by ${row.uploader_name}). The same RR cannot be uploaded again.`;
 }
 
 async function findDuplicate(fileHash, rrNo) {
@@ -369,7 +396,7 @@ app.post('/api/auth/password', requireAuth, async (req, res, next) => {
   }
 });
 
-app.get('/api/audit-logs', requireAuth, requireOwner, async (_req, res, next) => {
+app.get('/api/audit-logs', requireAuth, async (_req, res, next) => {
   try {
     const result = await pool.query(
       `SELECT id, user_name, user_role, source, action, detail, created_at
@@ -512,14 +539,14 @@ app.get('/api/receipts', requireAuth, async (req, res, next) => {
       ? await Promise.all([
         setsByReceipt(ids),
         pool.query(
-          `SELECT t.receipt_id, t.sno, t.trip, t.truck_no, l.bags, l.set_no,
+          `SELECT t.id AS truck_id, t.receipt_id, t.sno, t.trip, t.truck_no, l.bags, l.set_no,
                   w.wagon_no, COALESCE(u.name, '') AS delivery_to
            FROM trucks t
            JOIN loads l ON l.truck_id = t.id
            LEFT JOIN wagons w ON w.id = l.wagon_id
            LEFT JOIN party_units u ON u.id = t.unit_id
            WHERE t.receipt_id = ANY($1)
-           ORDER BY t.receipt_id, t.sno`,
+           ORDER BY t.receipt_id, t.sno, l.id`,
           [ids]
         ),
       ])
@@ -528,6 +555,7 @@ app.get('/api/receipts', requireAuth, async (req, res, next) => {
     for (const row of vehicles.rows) {
       if (!vehiclesById.has(row.receipt_id)) vehiclesById.set(row.receipt_id, []);
       vehiclesById.get(row.receipt_id).push({
+        truckId: row.truck_id,
         sno: row.sno,
         trip: Number(row.trip) || 1,
         truckNo: row.truck_no,
@@ -545,7 +573,7 @@ app.get('/api/receipts', requireAuth, async (req, res, next) => {
           totalBags: Number(set.totalBags) || 0,
           bagsTaken: (Number(set.totalBags) || 0) - (Number(set.balanceBags) || 0),
           balanceBags: Number(set.balanceBags) || 0,
-          vehicleCount: taken.filter((item) => String(item.setNo) === String(set.setNo)).length,
+          vehicleCount: new Set(taken.filter((item) => String(item.setNo) === String(set.setNo)).map((item) => item.truckId)).size,
         }));
         const totalBags = setList.reduce((sum, set) => sum + set.totalBags, 0);
         const bagsTaken = taken.reduce((sum, item) => sum + item.bags, 0);
@@ -554,7 +582,7 @@ app.get('/api/receipts', requireAuth, async (req, res, next) => {
           totalBags,
           bagsTaken,
           balanceBags: totalBags - bagsTaken,
-          vehicleCount: taken.length,
+          vehicleCount: new Set(taken.map((item) => item.truckId)).size,
           sets: setList,
           vehicles: taken,
         };
@@ -578,12 +606,13 @@ async function closeReport(id, mark) {
     await pool.query('UPDATE receipts SET closed_at = COALESCE(closed_at, NOW()) WHERE id = $1', [id]);
   }
   const trucks = await pool.query(
-    `SELECT t.sno, t.trip, t.truck_no, l.bags, l.set_no, COALESCE(u.name, '') AS delivery_to
+    `SELECT t.id AS truck_id, t.sno, t.trip, t.truck_no, l.bags, l.set_no, w.wagon_no, COALESCE(u.name, '') AS delivery_to
      FROM trucks t
      JOIN loads l ON l.truck_id = t.id
+     LEFT JOIN wagons w ON w.id = l.wagon_id
      LEFT JOIN party_units u ON u.id = t.unit_id
      WHERE t.receipt_id = $1
-     ORDER BY t.sno`,
+     ORDER BY t.sno, l.id`,
     [id]
   );
   const bagsTaken = trucks.rows.reduce((sum, item) => sum + Number(item.bags || 0), 0);
@@ -607,7 +636,7 @@ async function closeReport(id, mark) {
     partyName: row.party_name || '',
     closed: mark || Boolean(row.closed_at),
     totalBagsTaken: bagsTaken,
-    trucksTaken: trucks.rowCount,
+    trucksTaken: new Set(trucks.rows.map((item) => item.truck_id)).size,
     missingLoads: missing.rows.map((item) => ({ sno: item.sno, trip: Number(item.trip) || 1, truckNo: item.truck_no })),
     trucks: trucks.rows.map((item) => ({
       sno: item.sno,
@@ -615,6 +644,7 @@ async function closeReport(id, mark) {
       truckNo: item.truck_no,
       bags: item.bags,
       setNo: item.set_no,
+      wagonNo: item.wagon_no || '',
       deliveryTo: item.delivery_to,
     })),
   };
@@ -640,7 +670,7 @@ app.post('/api/receipts/:id/close', requireAuth, async (req, res, next) => {
   }
 });
 
-app.post('/api/receipts/:id/start', requireAuth, requireOwner, async (req, res, next) => {
+app.post('/api/receipts/:id/start', requireAuth, async (req, res, next) => {
   try {
     const existing = await pool.query('SELECT id, status, started_at, closed_at FROM receipts WHERE id = $1', [req.params.id]);
     if (!existing.rowCount) return res.status(404).json({ error: 'Receipt not found.' });
@@ -659,7 +689,7 @@ app.post('/api/receipts/:id/start', requireAuth, requireOwner, async (req, res, 
   }
 });
 
-app.post('/api/receipts/:id/open', requireAuth, requireOwner, async (req, res, next) => {
+app.post('/api/receipts/:id/open', requireAuth, async (req, res, next) => {
   try {
     const existing = await pool.query('SELECT id, status FROM receipts WHERE id = $1', [req.params.id]);
     if (!existing.rowCount) return res.status(404).json({ error: 'Receipt not found.' });
@@ -707,6 +737,8 @@ app.post('/api/receipts/upload', requireAuth, upload.single('file'), async (req,
 
     const fileHash = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
     const parsed = await parseEtRr(req.file.buffer);
+    const duplicate = await findDuplicateLine(parsed);
+    if (duplicate) return res.status(409).json({ error: duplicateRrMessage(duplicate) });
     const pendingId = crypto.randomUUID();
     const originalName = req.file.originalname || `${parsed.rrNo}.pdf`;
     const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -756,17 +788,21 @@ app.post('/api/receipts/submit', requireAuth, async (req, res, next) => {
     const pending = readPending(req.body.pendingId, req.user.id);
     if (!pending) return res.status(400).json({ error: 'Upload the PDF again, then enter the set no.' });
 
-    const partyName = await savedPartyName(req.body.partyName);
+    const draft = Boolean(req.body.draft);
+    const partyName = String(req.body.partyName || '').trim() ? await savedPartyName(req.body.partyName) : '';
     const sheds = Array.isArray(req.body.sheds) ? req.body.sheds : [];
-    if (!partyName) return res.status(400).json({ error: 'Enter the party name.' });
     const shedBySno = new Map(sheds.map((item) => [Number(item.sno ?? item.id), String(item.shedNo || '').trim()]));
-    if (pending.meta.parsed.wagons.some((wagon) => !shedBySno.get(wagon.sno))) {
-      return res.status(400).json({ error: 'Enter the set no for each wagon.' });
+    if (!draft) {
+      if (!partyName) return res.status(400).json({ error: 'Enter the party name.' });
+      if (pending.meta.parsed.wagons.some((wagon) => !shedBySno.get(wagon.sno))) {
+        return res.status(400).json({ error: 'Enter the set no for each wagon.' });
+      }
     }
 
-    const duplicate = await findDuplicate(pending.meta.hash, pending.meta.parsed.rrNo);
+    const duplicate = await findDuplicateLine(pending.meta.parsed);
     if (duplicate) {
-      console.log(`Note: RR ${pending.meta.parsed.rrNo} was previously uploaded. Allowing re-upload.`);
+      removePending(req.body.pendingId);
+      return res.status(409).json({ error: duplicateRrMessage(duplicate) });
     }
 
     const parsed = pending.meta.parsed;
@@ -786,7 +822,8 @@ app.post('/api/receipts/submit', requireAuth, async (req, res, next) => {
            rr_no, rr_date, fnr, station_from, station_to, commodity_description,
            consignor_code, consignee_code, party_name, file_name, file_path, file_hash,
            status, submitted_at, uploaded_by
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'submitted', NOW(), $13)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$14,
+                   CASE WHEN $14 = 'submitted' THEN NOW() END, $13)
          RETURNING id`,
         [
           parsed.rrNo,
@@ -797,11 +834,12 @@ app.post('/api/receipts/submit', requireAuth, async (req, res, next) => {
           parsed.commodityDescription,
           parsed.consignorCode,
           parsed.consigneeCode,
-          partyName,
+          partyName || null,
           pending.meta.originalName,
           relative,
           pending.meta.hash,
           req.user.id,
+          draft ? 'draft' : 'submitted',
         ]
       );
       const receiptId = inserted.rows[0].id;
@@ -809,7 +847,7 @@ app.post('/api/receipts/submit', requireAuth, async (req, res, next) => {
         await client.query(
           `INSERT INTO wagons (receipt_id, sno, owning_rly, wagon_type, wagon_no, article_count, shed_no)
            VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [receiptId, wagon.sno, wagon.owningRly, wagon.wagonType, wagon.wagonNo, wagon.articleCount, shedBySno.get(wagon.sno)]
+          [receiptId, wagon.sno, wagon.owningRly, wagon.wagonType, wagon.wagonNo, wagon.articleCount, shedBySno.get(wagon.sno) || null]
         );
       }
       await client.query(
@@ -862,6 +900,14 @@ app.post('/api/receipts/:id/submit', requireAuth, async (req, res, next) => {
       for (const wagon of wagons.rows) {
         await client.query('UPDATE wagons SET shed_no = $1 WHERE id = $2', [shedById.get(wagon.id), wagon.id]);
       }
+      // Loads already taken from a wagon follow it to its new set number.
+      await client.query(
+        `UPDATE loads l SET set_no = w.shed_no::int
+         FROM wagons w
+         WHERE w.id = l.wagon_id AND w.receipt_id = $1
+           AND w.shed_no ~ '^[0-9]+$' AND l.set_no::text <> w.shed_no`,
+        [receipt.id]
+      );
       await client.query(
         `UPDATE receipts
          SET party_name = $1,
@@ -1235,6 +1281,67 @@ app.get('/api/trucks/:id', requireAuth, async (req, res, next) => {
 });
 
 app.put('/api/trucks/:id', requireAuth, handleUpdateTruck);
+
+/** Delete a truck entry and its load entry together, then renumber the RR's trucks. */
+app.delete('/api/trucks/:id', requireAuth, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const id = Number(req.params.id);
+    const found = await client.query(
+      `SELECT t.id, t.receipt_id, t.truck_no, t.sno, t.trip, r.rr_no, r.closed_at,
+              (SELECT SUM(l.bags) FROM loads l WHERE l.truck_id = t.id)::int AS bags
+       FROM trucks t
+       JOIN receipts r ON r.id = t.receipt_id
+       WHERE t.id = $1`,
+      [id]
+    );
+    if (!found.rowCount) return res.status(404).json({ error: 'Truck not found.' });
+    const truck = found.rows[0];
+    if (truck.closed_at) {
+      return res.status(400).json({ error: 'This RR is closed. Reopen the RR before deleting a truck.' });
+    }
+
+    await client.query('BEGIN');
+    await client.query('DELETE FROM loads WHERE truck_id = $1', [id]);
+    await client.query('DELETE FROM trucks WHERE id = $1', [id]);
+    // Keep S.no 1, 2, 3 … with no gaps, and recount each truck's trip number.
+    await client.query(
+      `WITH ranked AS (
+         SELECT id, ROW_NUMBER() OVER (ORDER BY sno, id) AS new_sno
+         FROM trucks WHERE receipt_id = $1
+       )
+       UPDATE trucks t SET sno = -ranked.new_sno
+       FROM ranked WHERE t.id = ranked.id`,
+      [truck.receipt_id]
+    );
+    await client.query('UPDATE trucks SET sno = -sno WHERE receipt_id = $1 AND sno < 0', [truck.receipt_id]);
+    await client.query(
+      `WITH numbered AS (
+         SELECT id, ROW_NUMBER() OVER (PARTITION BY UPPER(TRIM(truck_no)) ORDER BY sno, id) AS calc_trip
+         FROM trucks WHERE receipt_id = $1
+       )
+       UPDATE trucks t SET trip = n.calc_trip
+       FROM numbered n WHERE t.id = n.id AND t.trip <> n.calc_trip`,
+      [truck.receipt_id]
+    );
+    await client.query('COMMIT');
+
+    await writeAudit({
+      userId: req.user.id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      source: clientSource(req),
+      action: 'Deleted a truck',
+      detail: `Truck ${truck.truck_no} (S.no ${truck.sno}, Trip ${truck.trip}) from RR ${truck.rr_no}${truck.bags ? `, with its load of ${truck.bags} bags` : ''}`,
+    });
+    res.json({ ok: true });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(error);
+  } finally {
+    client.release();
+  }
+});
 app.post('/api/trucks/:id', requireAuth, handleUpdateTruck);
 app.put('/api/trucks', requireAuth, handleUpdateTruck);
 
@@ -1246,7 +1353,13 @@ const loadSelect = `
          COALESCE(u.name, '') AS delivery_to,
          t.receipt_id, t.party_id, t.unit_id,
          r.closed_at,
-         l.id AS load_id, l.bags, l.set_no, l.wagon_id, w.wagon_no
+         l.id AS load_id, l.bags, l.set_no, l.wagon_id, w.wagon_no, w.article_count AS wagon_bags,
+         -- Bags taken from this wagon up to and including this truck (truck order = S.no).
+         (SELECT SUM(l2.bags)
+            FROM loads l2
+            JOIN trucks t2 ON t2.id = l2.truck_id
+           WHERE l2.wagon_id = l.wagon_id
+             AND (t2.sno < t.sno OR (t2.sno = t.sno AND l2.id <= l.id)))::int AS wagon_used_so_far
   FROM trucks t
   JOIN receipts r ON r.id = t.receipt_id
   LEFT JOIN parties p ON p.id = t.party_id
@@ -1255,33 +1368,72 @@ const loadSelect = `
   LEFT JOIN wagons w ON w.id = l.wagon_id
 `;
 
-function mapLoad(row, sets = [], partyUnits = []) {
+/** Group loadSelect rows (one per load line) into one list per truck, keeping order. */
+function rowsByTruck(rows) {
+  const grouped = new Map();
+  for (const row of rows) {
+    if (!grouped.has(row.id)) grouped.set(row.id, []);
+    grouped.get(row.id).push(row);
+  }
+  return [...grouped.values()];
+}
+
+/** One truck with its load. `load.lines` holds each set/wagon/bags; `load.bags` is the truck's total. */
+function mapLoad(rows, sets = [], partyUnits = []) {
+  const list = Array.isArray(rows) ? rows : [rows];
+  const row = list[0];
   const truck = mapTruck(row);
+  const lines = list.filter((item) => item.load_id).map((item) => ({
+    id: item.load_id,
+    bags: item.bags,
+    setNo: item.set_no,
+    wagonId: item.wagon_id,
+    wagonNo: item.wagon_no || '',
+    // Wagon balance right after this truck was loaded.
+    balanceAfter: item.wagon_id && item.wagon_bags != null
+      ? Number(item.wagon_bags) - Number(item.wagon_used_so_far || 0)
+      : null,
+  }));
+  const unique = (values) => [...new Set(values.filter((value) => value !== '' && value != null))];
   return {
     ...truck,
     receiptId: row.receipt_id,
     closed: Boolean(row.closed_at),
     sets,
     partyUnits,
-    load: row.load_id ? {
-      id: row.load_id,
-      bags: row.bags,
-      setNo: row.set_no,
-      wagonId: row.wagon_id,
-      wagonNo: row.wagon_no || '',
+    load: lines.length ? {
+      id: lines[0].id,
+      bags: lines.reduce((sum, line) => sum + Number(line.bags || 0), 0),
+      lines,
+      // Summary text for lists, e.g. "1, 2" and "31142610871, 30018866503".
+      setNo: unique(lines.map((line) => line.setNo)).join(', '),
+      wagonNo: unique(lines.map((line) => line.wagonNo)).join(', '),
+      wagonId: lines[0].wagonId,
+      balanceAfter: lines.length === 1 ? lines[0].balanceAfter : null,
     } : null,
   };
 }
 
-app.get('/api/reports', requireAuth, requireOwner, async (_req, res, next) => {
+app.get('/api/reports', requireAuth, async (_req, res, next) => {
   try {
     const result = await pool.query(
-      `SELECT t.sno, t.trip, t.truck_no, t.truck_date::text AS truck_date,
+      `SELECT t.id AS truck_id, t.sno, t.trip, t.truck_no, t.truck_date::text AS truck_date,
               r.id AS receipt_id, r.rr_no, to_char(r.rr_date, 'DD-MM-YYYY') AS rr_date, r.fnr,
               r.station_from, r.station_to, r.commodity_description,
               COALESCE(p.name, '') AS party_name,
               COALESCE(u.name, '') AS delivery_to,
-              l.bags, l.set_no, l.wagon_id, w.wagon_no
+              l.bags, l.set_no, l.wagon_id, w.wagon_no,
+              -- Bags taken from this wagon up to and including this truck (truck order = S.no).
+              SUM(l.bags) OVER (
+                PARTITION BY l.wagon_id
+                ORDER BY t.sno, l.id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+              )::int AS wagon_used_so_far,
+              SUM(l.bags) OVER (
+                PARTITION BY t.receipt_id, l.set_no
+                ORDER BY t.sno, l.id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+              )::int AS set_used_so_far
        FROM loads l
        JOIN trucks t ON t.id = l.truck_id
        JOIN receipts r ON r.id = t.receipt_id
@@ -1291,12 +1443,23 @@ app.get('/api/reports', requireAuth, requireOwner, async (_req, res, next) => {
        ORDER BY t.truck_date DESC, t.sno`
     );
     const sets = await setsByReceipt(result.rows.map((row) => row.receipt_id));
+    const rrTotals = {};
+    for (const row of result.rows) {
+      if (rrTotals[row.receipt_id]) continue;
+      const list = sets.get(row.receipt_id) || [];
+      const totalBags = list.reduce((sum, set) => sum + Number(set.totalBags || 0), 0);
+      const balanceBags = list.reduce((sum, set) => sum + Number(set.balanceBags || 0), 0);
+      rrTotals[row.receipt_id] = { rrNo: row.rr_no, totalBags, balanceBags, bagsTaken: totalBags - balanceBags };
+    }
     res.json({
+      rrTotals,
       rows: result.rows.map((row) => {
         const [year, month, day] = String(row.truck_date).slice(0, 10).split('-');
         const selected = (sets.get(row.receipt_id) || []).find((set) => String(set.setNo) === String(row.set_no));
         const wagon = (selected?.wagons || []).find((item) => item.id === row.wagon_id) || null;
         return {
+          receiptId: row.receipt_id,
+          truckId: row.truck_id,
           sno: row.sno,
           trip: Number(row.trip) || 1,
           truckNo: row.truck_no,
@@ -1313,7 +1476,12 @@ app.get('/api/reports', requireAuth, requireOwner, async (_req, res, next) => {
           setNo: row.set_no,
           wagonNo: row.wagon_no || wagon?.wagonNo || '',
           totalBags: wagon?.articleCount ?? selected?.totalBags ?? '',
-          balanceBags: wagon?.balanceBags ?? selected?.balanceBags ?? '',
+          // Balance left after this truck, not the wagon's balance today.
+          balanceBags: wagon
+            ? Number(wagon.articleCount) - Number(row.wagon_used_so_far || 0)
+            : selected
+              ? Number(selected.totalBags) - Number(row.set_used_so_far || 0)
+              : '',
         };
       }),
     });
@@ -1327,7 +1495,7 @@ app.get('/api/loads', requireAuth, async (_req, res, next) => {
     const result = await pool.query(
       `${loadSelect}
        WHERE r.status = 'submitted' AND r.started_at IS NOT NULL AND r.closed_at IS NULL
-       ORDER BY t.sno`
+       ORDER BY t.sno, l.id`
     );
     const sources = await pool.query(
       `SELECT id, rr_no, to_char(rr_date, 'DD-MM-YYYY') AS rr_date, fnr,
@@ -1348,7 +1516,7 @@ app.get('/api/loads', requireAuth, async (_req, res, next) => {
     const sets = await setsByReceipt(result.rows.map((row) => row.receipt_id));
     res.json({
       sources: sources.rows.map(mapSource),
-      trucks: result.rows.map((row) => mapLoad(row, sets.get(row.receipt_id) || [], partyUnitsMap.get(row.party_id) || [])),
+      trucks: rowsByTruck(result.rows).map((rows) => mapLoad(rows, sets.get(rows[0].receipt_id) || [], partyUnitsMap.get(rows[0].party_id) || [])),
       parties,
       closed: closed.rows.map((row) => ({
         id: row.id,
@@ -1377,14 +1545,14 @@ app.get('/api/loads/closed/:id', requireAuth, async (req, res, next) => {
     const row = receipt.rows[0];
     const sets = await setsFor(row.id);
     const trucks = await pool.query(
-      `SELECT t.sno, t.trip, t.truck_no, COALESCE(u.name, '') AS delivery_to,
+      `SELECT t.id AS truck_id, t.sno, t.trip, t.truck_no, COALESCE(u.name, '') AS delivery_to,
               l.bags, l.set_no, w.wagon_no
        FROM trucks t
        LEFT JOIN loads l ON l.truck_id = t.id
        LEFT JOIN wagons w ON w.id = l.wagon_id
        LEFT JOIN party_units u ON u.id = t.unit_id
        WHERE t.receipt_id = $1
-       ORDER BY t.sno`,
+       ORDER BY t.sno, l.id`,
       [row.id]
     );
     const totalBags = sets.reduce((sum, set) => sum + Number(set.totalBags || 0), 0);
@@ -1400,7 +1568,7 @@ app.get('/api/loads/closed/:id', requireAuth, async (req, res, next) => {
         stationTo: row.station_to || '',
         commodity: row.commodity_description || '',
         partyName: row.party_name || '',
-        trucksGone: gone.length,
+        trucksGone: new Set(gone.map((item) => item.truck_id)).size,
         totalBags,
         bagsTaken: gone.reduce((sum, item) => sum + Number(item.bags || 0), 0),
         balanceBags,
@@ -1422,193 +1590,99 @@ app.get('/api/loads/closed/:id', requireAuth, async (req, res, next) => {
   }
 });
 
-app.post('/api/loads', requireAuth, async (req, res, next) => {
-  const truckId = Number(req.body.truckId);
-  const bags = Number(req.body.bags);
-  const setNo = Number(req.body.setNo);
-  const wagonId = Number(req.body.wagonId);
+/** Read the load lines from a request: `lines: [{ setNo, wagonId, bags }]`, or the older single setNo/wagonId/bags. */
+function loadLinesFrom(body) {
+  const raw = Array.isArray(body.lines) && body.lines.length
+    ? body.lines
+    : [{ setNo: body.setNo, wagonId: body.wagonId, bags: body.bags }];
+  return raw.map((line) => ({
+    setNo: Number(line.setNo),
+    wagonId: Number(line.wagonId),
+    bags: Number(line.bags),
+  }));
+}
+
+/** Save all load lines of one truck (replaces its previous lines). Used for new entries and edits. */
+async function saveLoads(req, res, next, truckId, status) {
+  const lines = loadLinesFrom(req.body);
   const truckNo = req.body.truckNo !== undefined ? String(req.body.truckNo || '').trim().toUpperCase() : null;
   const unitId = req.body.unitId !== undefined && req.body.unitId !== null ? Number(req.body.unitId) : null;
   const deliveryTo = req.body.deliveryTo ? String(req.body.deliveryTo).trim() : null;
 
-  if (!Number.isInteger(bags) || bags < 1) return res.status(400).json({ error: 'Enter the number of bags.' });
-  if (!Number.isInteger(setNo) || setNo < 1 || setNo > 18) return res.status(400).json({ error: 'Choose a set number from 1 to 18.' });
-  if (!Number.isInteger(wagonId) || wagonId < 1) return res.status(400).json({ error: 'Choose the wagon number.' });
+  if (!Number.isInteger(truckId) || truckId < 1) return res.status(400).json({ error: 'Choose a truck entry.' });
+  for (const [index, line] of lines.entries()) {
+    const label = lines.length > 1 ? `Line ${index + 1}: ` : '';
+    if (!Number.isInteger(line.setNo) || line.setNo < 1 || line.setNo > 18) return res.status(400).json({ error: `${label}Choose a set number from 1 to 18.` });
+    if (!Number.isInteger(line.wagonId) || line.wagonId < 1) return res.status(400).json({ error: `${label}Choose the wagon number.` });
+    if (!Number.isInteger(line.bags) || line.bags < 1) return res.status(400).json({ error: `${label}Enter the number of bags.` });
+  }
+  if (new Set(lines.map((line) => line.wagonId)).size !== lines.length) {
+    return res.status(400).json({ error: 'The same wagon is chosen twice. Put all its bags on one line.' });
+  }
 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const truck = await client.query('SELECT id, receipt_id, party_id, unit_id, truck_no FROM trucks WHERE id = $1', [truckId]);
+    const truck = await client.query('SELECT id, receipt_id FROM trucks WHERE id = $1', [truckId]);
     if (!truck.rowCount) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Choose a truck entry.' });
+      return res.status(404).json({ error: 'Truck entry not found.' });
     }
     const receiptId = truck.rows[0].receipt_id;
-    const closed = await client.query('SELECT closed_at, started_at FROM receipts WHERE id = $1', [receiptId]);
-    if (closed.rows[0]?.closed_at) {
+    const receipt = await client.query('SELECT closed_at, started_at FROM receipts WHERE id = $1', [receiptId]);
+    if (receipt.rows[0]?.closed_at) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'This RR is closed.' });
     }
-    if (!closed.rows[0]?.started_at) {
+    if (!receipt.rows[0]?.started_at) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'The admin has to start this RR before load entry.' });
     }
-    const wagon = await client.query(
-      `SELECT id, wagon_no, article_count, shed_no
-       FROM wagons
-       WHERE id = $1 AND receipt_id = $2
-       FOR UPDATE`,
-      [wagonId, receiptId]
-    );
-    if (!wagon.rowCount || String(wagon.rows[0].shed_no) !== String(setNo)) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Choose a wagon from the selected set.' });
-    }
-    const used = await client.query(
-      'SELECT COALESCE(SUM(bags), 0)::int AS used_bags FROM loads WHERE wagon_id = $1 AND truck_id <> $2',
-      [wagonId, truckId]
-    );
-    const balanceBags = wagon.rows[0].article_count - used.rows[0].used_bags;
-    if (bags > wagon.rows[0].article_count) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: `Wagon ${wagon.rows[0].wagon_no} only has ${wagon.rows[0].article_count} total bags.` });
+
+    for (const [index, line] of lines.entries()) {
+      const label = lines.length > 1 ? `Line ${index + 1}: ` : '';
+      const wagon = await client.query(
+        `SELECT id, wagon_no, article_count, shed_no
+         FROM wagons
+         WHERE id = $1 AND receipt_id = $2
+         FOR UPDATE`,
+        [line.wagonId, receiptId]
+      );
+      // Bags other trucks already took from this wagon (this truck's own old lines are being replaced).
+      const others = await client.query(
+        'SELECT COALESCE(SUM(bags), 0)::int AS used FROM loads WHERE wagon_id = $1 AND truck_id <> $2',
+        [line.wagonId, truckId]
+      );
+      if (!wagon.rowCount || String(wagon.rows[0].shed_no) !== String(line.setNo)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: `${label}Choose a wagon from set ${line.setNo}.` });
+      }
+      const available = wagon.rows[0].article_count - others.rows[0].used;
+      if (line.bags > available) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: `${label}Wagon ${wagon.rows[0].wagon_no} has only ${Math.max(available, 0)} bags left (total ${wagon.rows[0].article_count}).` });
+      }
     }
 
     if (unitId) {
-      const unitCheck = await client.query(
-        'SELECT id, party_id, name FROM party_units WHERE id = $1',
-        [unitId]
-      );
-      if (unitCheck.rowCount) {
-        await client.query('UPDATE trucks SET unit_id = $1, party_id = COALESCE(party_id, $2) WHERE id = $3', [unitId, unitCheck.rows[0].party_id, truckId]);
+      const unitCheck = await client.query('SELECT id, party_id FROM party_units WHERE id = $1', [unitId]);
+      if (!unitCheck.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Delivery unit not found.' });
       }
+      await client.query('UPDATE trucks SET unit_id = $1, party_id = COALESCE(trucks.party_id, $2) WHERE id = $3', [unitId, unitCheck.rows[0].party_id, truckId]);
     } else if (deliveryTo) {
       const unitCheck = await client.query(
         'SELECT id, party_id FROM party_units WHERE UPPER(TRIM(name)) = UPPER(TRIM($1)) LIMIT 1',
         [deliveryTo]
       );
       if (unitCheck.rowCount) {
-        await client.query('UPDATE trucks SET unit_id = $1, party_id = COALESCE(party_id, $2) WHERE id = $3', [unitCheck.rows[0].id, unitCheck.rows[0].party_id, truckId]);
-      }
-    }
-
-    if (truckNo) {
-      await client.query('UPDATE trucks SET truck_no = $1 WHERE id = $2', [truckNo, truckId]);
-      await client.query(`
-        WITH numbered AS (
-          SELECT id, ROW_NUMBER() OVER (PARTITION BY receipt_id, UPPER(TRIM(truck_no)) ORDER BY sno, id) AS calc_trip
-          FROM trucks
-          WHERE receipt_id = $1
-        )
-        UPDATE trucks t
-        SET trip = n.calc_trip
-        FROM numbered n
-        WHERE t.id = n.id
-      `, [receiptId]);
-    }
-
-    const inserted = await client.query(
-      `INSERT INTO loads (truck_id, bags, set_no, wagon_id, created_by)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (truck_id)
-       DO UPDATE SET bags = EXCLUDED.bags, set_no = EXCLUDED.set_no, wagon_id = EXCLUDED.wagon_id
-       RETURNING id`,
-      [truckId, bags, setNo, wagonId, req.user.id]
-    );
-    await client.query('COMMIT');
-    const parties = await getPartiesWithUnits();
-    const partyUnitsMap = new Map(parties.map((p) => [p.id, p.units]));
-    const saved = await pool.query(`${loadSelect} WHERE t.id = $1`, [truckId]);
-    const sets = await setsFor(receiptId);
-    res.status(201).json({
-      truck: mapLoad(saved.rows[0], sets, partyUnitsMap.get(saved.rows[0].party_id) || []),
-      loadId: inserted.rows[0].id,
-    });
-  } catch (error) {
-    await client.query('ROLLBACK');
-    next(error);
-  } finally {
-    client.release();
-  }
-});
-
-app.put('/api/loads/:truckId', requireAuth, async (req, res, next) => {
-  const truckId = Number(req.params.truckId || req.body.truckId);
-  const bags = Number(req.body.bags);
-  const setNo = Number(req.body.setNo);
-  const wagonId = Number(req.body.wagonId);
-  const truckNo = req.body.truckNo !== undefined ? String(req.body.truckNo || '').trim().toUpperCase() : null;
-  const unitId = req.body.unitId !== undefined && req.body.unitId !== null ? Number(req.body.unitId) : null;
-
-  if (!Number.isInteger(truckId) || truckId < 1) return res.status(400).json({ error: 'Invalid truck ID.' });
-  if (!Number.isInteger(bags) || bags < 1) return res.status(400).json({ error: 'Enter the number of bags.' });
-  if (!Number.isInteger(setNo) || setNo < 1 || setNo > 18) return res.status(400).json({ error: 'Choose a set number from 1 to 18.' });
-  if (!Number.isInteger(wagonId) || wagonId < 1) return res.status(400).json({ error: 'Choose the wagon number.' });
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const truck = await client.query('SELECT id, receipt_id, party_id, unit_id, truck_no FROM trucks WHERE id = $1', [truckId]);
-    if (!truck.rowCount) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Truck entry not found.' });
-    }
-    const receiptId = truck.rows[0].receipt_id;
-    const closed = await client.query('SELECT closed_at, started_at FROM receipts WHERE id = $1', [receiptId]);
-    if (closed.rows[0]?.closed_at) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'This RR is closed.' });
-    }
-
-    const wagon = await client.query(
-      `SELECT id, wagon_no, article_count, shed_no
-       FROM wagons
-       WHERE id = $1 AND receipt_id = $2
-       FOR UPDATE`,
-      [wagonId, receiptId]
-    );
-    if (!wagon.rowCount || String(wagon.rows[0].shed_no) !== String(setNo)) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Choose a wagon from the selected set.' });
-    }
-
-    // Exclude this truck's current load when checking wagon available bags
-    const used = await client.query(
-      'SELECT COALESCE(SUM(bags), 0)::int AS used_bags FROM loads WHERE wagon_id = $1 AND truck_id <> $2',
-      [wagonId, truckId]
-    );
-    const balanceBags = wagon.rows[0].article_count - used.rows[0].used_bags;
-    if (bags > wagon.rows[0].article_count) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: `Wagon ${wagon.rows[0].wagon_no} only has ${wagon.rows[0].article_count} total bags.` });
-    }
-
-    // Validate and update delivery unit if provided
-    if (unitId) {
-      const unitCheck = await client.query(
-        'SELECT id, party_id, name FROM party_units WHERE id = $1',
-        [unitId]
-      );
-      if (!unitCheck.rowCount) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({ error: 'Delivery unit not found.' });
-      }
-      await client.query('UPDATE trucks SET unit_id = $1, party_id = COALESCE(trucks.party_id, $2) WHERE id = $3', [unitId, unitCheck.rows[0].party_id, truckId]);
-    } else if (req.body.deliveryTo) {
-      const unitName = String(req.body.deliveryTo).trim();
-      const unitCheck = await client.query(
-        'SELECT id, party_id FROM party_units WHERE UPPER(TRIM(name)) = UPPER(TRIM($1)) LIMIT 1',
-        [unitName]
-      );
-      if (unitCheck.rowCount) {
         await client.query('UPDATE trucks SET unit_id = $1, party_id = COALESCE(trucks.party_id, $2) WHERE id = $3', [unitCheck.rows[0].id, unitCheck.rows[0].party_id, truckId]);
       }
     }
 
-    // Update truck number if provided
     if (truckNo) {
       await client.query('UPDATE trucks SET truck_no = $1 WHERE id = $2', [truckNo, truckId]);
-      // Recalculate trip numbers for this receipt so all trips stay in correct sequence
       await client.query(`
         WITH numbered AS (
           SELECT id, ROW_NUMBER() OVER (PARTITION BY receipt_id, UPPER(TRIM(truck_no)) ORDER BY sno, id) AS calc_trip
@@ -1622,32 +1696,75 @@ app.put('/api/loads/:truckId', requireAuth, async (req, res, next) => {
       `, [receiptId]);
     }
 
-    // Upsert load
-    await client.query(
-      `INSERT INTO loads (truck_id, bags, set_no, wagon_id, created_by)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (truck_id)
-       DO UPDATE SET bags = EXCLUDED.bags, set_no = EXCLUDED.set_no, wagon_id = EXCLUDED.wagon_id`,
-      [truckId, bags, setNo, wagonId, req.user.id]
-    );
-
+    // Replace this truck's lines with the ones just entered.
+    await client.query('DELETE FROM loads WHERE truck_id = $1', [truckId]);
+    for (const line of lines) {
+      await client.query(
+        `INSERT INTO loads (truck_id, bags, set_no, wagon_id, created_by) VALUES ($1, $2, $3, $4, $5)`,
+        [truckId, line.bags, line.setNo, line.wagonId, req.user.id]
+      );
+    }
     await client.query('COMMIT');
 
     const parties = await getPartiesWithUnits();
     const partyUnitsMap = new Map(parties.map((p) => [p.id, p.units]));
-    const saved = await pool.query(`${loadSelect} WHERE t.id = $1`, [truckId]);
+    const saved = await pool.query(`${loadSelect} WHERE t.id = $1 ORDER BY l.id`, [truckId]);
     const sets = await setsFor(receiptId);
-    const row = saved.rows[0];
-    res.json({
-      truck: mapLoad(row, sets, partyUnitsMap.get(row.party_id) || []),
+    res.status(status).json({
+      truck: mapLoad(saved.rows, sets, partyUnitsMap.get(saved.rows[0].party_id) || []),
     });
   } catch (error) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     next(error);
   } finally {
     client.release();
   }
+}
+
+app.post('/api/loads', requireAuth, (req, res, next) => saveLoads(req, res, next, Number(req.body.truckId), 201));
+
+/** Delete only the load entry of a truck. The truck stays, and its bags return to the set and wagon balance. */
+app.delete('/api/loads/:truckId', requireAuth, async (req, res, next) => {
+  try {
+    const truckId = Number(req.params.truckId);
+    const found = await pool.query(
+      `SELECT l.id, l.bags, l.set_no, w.wagon_no, t.truck_no, t.sno, t.trip, r.rr_no, r.closed_at
+       FROM loads l
+       JOIN trucks t ON t.id = l.truck_id
+       JOIN receipts r ON r.id = t.receipt_id
+       LEFT JOIN wagons w ON w.id = l.wagon_id
+       WHERE l.truck_id = $1
+       ORDER BY l.id`,
+      [truckId]
+    );
+    if (!found.rowCount) return res.status(404).json({ error: 'This truck has no load entry.' });
+    const load = {
+      ...found.rows[0],
+      bags: found.rows.reduce((sum, item) => sum + Number(item.bags || 0), 0),
+      set_no: [...new Set(found.rows.map((item) => item.set_no))].join(', '),
+      wagon_no: found.rows.map((item) => item.wagon_no).filter(Boolean).join(', '),
+    };
+    if (load.closed_at) {
+      return res.status(400).json({ error: 'This RR is closed. Reopen the RR before deleting a load entry.' });
+    }
+    await pool.query('DELETE FROM loads WHERE truck_id = $1', [truckId]);
+    await writeAudit({
+      userId: req.user.id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      source: clientSource(req),
+      action: 'Deleted a load entry',
+      detail: `Truck ${load.truck_no} (S.no ${load.sno}, Trip ${load.trip}), RR ${load.rr_no}: ${load.bags} bags from set ${load.set_no}${load.wagon_no ? `, wagon ${load.wagon_no}` : ''}`,
+    });
+    const saved = await pool.query(`${loadSelect} WHERE t.id = $1`, [truckId]);
+    const row = saved.rows[0];
+    res.json({ ok: true, truck: row ? mapLoad(saved.rows, await setsFor(row.receipt_id)) : null });
+  } catch (error) {
+    next(error);
+  }
 });
+
+app.put('/api/loads/:truckId', requireAuth, (req, res, next) => saveLoads(req, res, next, Number(req.params.truckId || req.body.truckId), 200));
 
 function mapParty(row) {
   return {

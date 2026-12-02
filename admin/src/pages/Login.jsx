@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, saveSession } from '../api';
 import { useAuth } from '../App';
+import kspLogo from '../assets/ksp-logo.png';
 
 export default function Login() {
   const { setUser } = useAuth();
@@ -27,6 +28,7 @@ export default function Login() {
   return (
     <div className="login-screen">
       <form className="card login-card" onSubmit={onSubmit}>
+        <img className="login-logo" src={kspLogo} alt="KSP Goods Shed" />
         <div className="mark">Railway goods office</div>
         <h1>KSP Goods Shed</h1>
         <p className="hint">Sign in to the shed.</p>

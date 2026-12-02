@@ -7,13 +7,12 @@ function stateOf(receipt) {
   if (receipt.closed) return 'Closed RR';
   if (receipt.status === 'submitted' && receipt.started) return 'Active RR';
   if (receipt.status === 'submitted') return 'Waiting';
-  return 'Needs set no';
+  return 'Details pending';
 }
 
 export default function Dashboard() {
   const { user } = useAuth();
   const workingKey = `gs_working_rr:${user?.id || 'none'}`;
-  const manager = user?.role !== 'owner';
   const [data, setData] = useState(null);
   const [receipts, setReceipts] = useState([]);
   const [error, setError] = useState('');
@@ -48,7 +47,7 @@ export default function Dashboard() {
   }
 
   function requestEntry(item) {
-    if (!manager && active.length < 2) {
+    if (active.length < 2) {
       choose(item.id);
       return;
     }
@@ -127,7 +126,7 @@ export default function Dashboard() {
           </button>
           {open === 'active' ? (
             <div className="dash-body">
-              {current && user.role === 'owner' ? (
+              {current ? (
                 <div className="dash-actions"><Link className="btn danger" to={`/receipts/${current.id}/close`}>RR closed</Link></div>
               ) : null}
               {active.length ? (
@@ -150,14 +149,14 @@ export default function Dashboard() {
                   <span>{current.partyName || 'Party not entered'} · {current.rrDate} · {current.wagonCount} wagons</span>
                 </Link>
               ) : active.length ? null : (
-                <p className="hint">No active RR. An admin starts an uploaded RR before truck and load entry.</p>
+                <p className="hint">No active RR. Start an uploaded RR before truck and load entry.</p>
               )}
-              {user.role === 'owner' && waiting.length ? (
+              {waiting.length ? (
                 <div className="active-picks">
                   {waiting.map((item) => (
                     <div key={item.id} className="active-pick">
                       <strong>{item.rrNo}</strong>
-                      <div className="meta">Waiting for the admin to start</div>
+                      <div className="meta">Waiting to start</div>
                       <button className="btn" type="button" style={{ marginTop: 8 }} onClick={() => startReceipt(item.id)}>Start RR</button>
                     </div>
                   ))}
@@ -188,7 +187,7 @@ export default function Dashboard() {
                         <td>{receipt.partyName || '—'}</td>
                         <td>
                           <span className={`status ${receipt.closed ? 'closed' : receipt.started ? 'submitted' : receipt.status === 'submitted' ? 'waiting' : ''}`}>{stateOf(receipt)}</span>
-                          {user.role === 'owner' && receipt.closed ? (
+                          {receipt.closed ? (
                             <button className="btn ghost" type="button" style={{ marginTop: 8 }} onClick={() => reopenReceipt(receipt.id)}>Reopen RR</button>
                           ) : null}
                         </td>
@@ -202,7 +201,7 @@ export default function Dashboard() {
           ) : null}
         </section>
 
-        {user.role === 'owner' ? (
+        {(
           <section className={`card dash-panel ${open === 'report' ? 'open' : ''}`}>
             <button className="dash-toggle" type="button" aria-expanded={open === 'report'} onClick={() => toggle('report')}>
               <h2>Report</h2>
@@ -215,7 +214,7 @@ export default function Dashboard() {
               </div>
             ) : null}
           </section>
-        ) : null}
+        )}
       </div>
     </div>
   );

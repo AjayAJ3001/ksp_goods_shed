@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
+import { brandHeader } from '../printBrand';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -29,8 +30,9 @@ function closedLoadDocument(report) {
   th { background: #0B1B33; color: #fff; }
 </style></head>
 <body>
-  <h1>Closed RR load ${escapeHtml(report.rrNo)}</h1>
+  ${brandHeader('page')}
   <div class="rule"></div>
+  <h1>Closed RR load ${escapeHtml(report.rrNo)}</h1>
   <p>RR Date: ${escapeHtml(report.rrDate || '—')} · FNR: ${escapeHtml(report.fnr || '—')}</p>
   <p>${escapeHtml(report.stationFrom)} → ${escapeHtml(report.stationTo)}</p>
   <p>Commodity: ${escapeHtml(report.commodity || '—')}</p>
@@ -132,8 +134,8 @@ export default function ClosedLoad() {
               <tr><th>S.no</th><th>Truck number</th><th>Set no</th><th>Wagon no</th><th>Bags</th><th>Delivery to</th></tr>
             </thead>
             <tbody>
-              {(report.trucks || []).map((truck) => (
-                <tr key={`${truck.sno}-${truck.truckNo}`}>
+              {(report.trucks || []).map((truck, index) => (
+                <tr key={`${truck.sno}-${truck.truckNo}-${truck.wagonNo || ''}-${index}`}>
                   <td>{truck.sno}</td>
                   <td><strong>{truck.truckNo}</strong> (Trip {truck.trip || 1})</td>
                   <td>{truck.entered ? truck.setNo : 'Not entered'}</td>

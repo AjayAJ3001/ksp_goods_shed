@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
+import { brandHeader } from '../printBrand';
 import { useAuth } from '../App';
 
 function escapeHtml(value) {
@@ -26,6 +27,8 @@ function closeDocument(report) {
   th { background: #1b4334; color: #f6f1e7; }
 </style></head>
 <body>
+  ${brandHeader('page')}
+  <div style="height:4px;background:#0B1B33;border-bottom:4px solid #E0A020;margin:10px 0 14px;"></div>
   <h1>RR closed ${escapeHtml(report.rrNo)}</h1>
   <p>${escapeHtml(report.rrLine)}</p>
   <p>Commodity: ${escapeHtml(report.commodity)}</p>
@@ -136,14 +139,14 @@ export default function RrClose() {
             link.click();
             URL.revokeObjectURL(url);
           })}>Download</button>
-          {user.role === 'owner' ? (
+          {(
             <button className="btn" type="button" onClick={() => {
               setError('');
               api(`/api/receipts/${id}/open`, { method: 'POST' })
                 .then(() => navigate(`/receipts/${id}`))
                 .catch((err) => setError(err.message));
             }}>Reopen RR</button>
-          ) : null}
+          )}
           <Link className="btn ghost" to="/receipts">Back</Link>
         </div>
       </div>
@@ -160,8 +163,8 @@ export default function RrClose() {
             <tr><th>S.no</th><th>Truck number</th><th>Set no</th><th>Bags</th><th>Delivery to</th></tr>
           </thead>
           <tbody>
-            {report.trucks.map((truck) => (
-              <tr key={`${truck.sno}-${truck.truckNo}`}>
+            {report.trucks.map((truck, index) => (
+              <tr key={`${truck.sno}-${truck.truckNo}-${truck.wagonNo || ''}-${index}`}>
                 <td>{truck.sno}</td>
                 <td>{truck.truckNo} (Trip {truck.trip || 1})</td>
                 <td>{truck.setNo}</td>

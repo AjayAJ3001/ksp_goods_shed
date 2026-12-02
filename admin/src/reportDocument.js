@@ -1,4 +1,4 @@
-import logoUrl from './assets/train-logo.jpg';
+import { brandHeader } from './printBrand';
 
 const APP_NAME = 'KSP Goods Shed';
 
@@ -39,7 +39,6 @@ export function reportColumns(item = {}) {
 }
 
 export function reportDocument(report) {
-  const logo = new URL(logoUrl, window.location.href).href;
   const columns = reportColumns();
   const head = columns.map(([label]) => `<th>${escapeHtml(label)}</th>`).join('');
   const items = (report.groups || []).flatMap((group) => group.items || []);
@@ -69,15 +68,7 @@ export function reportDocument(report) {
   </style>
 </head>
 <body>
-  <table class="letter">
-    <tr>
-      <td style="width:52px;"><img class="logo" src="${logo}" alt="KSP Goods Shed" /></td>
-      <td>
-        <div class="name">${escapeHtml(APP_NAME)}</div>
-        <div class="sub">RAILWAY GOODS OFFICE</div>
-      </td>
-    </tr>
-  </table>
+  ${brandHeader('wide')}
   <div class="rule"></div>
   <div class="doc">REPORT</div>
   <table class="grid"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>

@@ -44,6 +44,12 @@ export default function Loads() {
   }, [loadData]);
 
   function startEdit(truck) {
+    if ((truck.load?.lines?.length || 0) > 1) {
+      // This form edits one set/wagon; saving it would drop the truck's other lines.
+      setError(`Truck ${truck.truckNo} takes bags from ${truck.load.lines.length} wagons (sets ${truck.load.setNo}). Edit it in the mobile app.`);
+      return;
+    }
+    setError('');
     setEditingTruck(truck);
     setEditTruckNo(truck.truckNo || '');
     setEditUnitId(truck.unitId || null);
@@ -84,10 +90,17 @@ export default function Loads() {
 
   const currentWagon = editWagons.find((w) => Number(w.id) === Number(editWagonId));
   const wagonTotal = Number(currentWagon?.articleCount || 0);
-  const wagonRemaining = wagonTotal > 0 ? (wagonTotal - (Number(editBags) || 0)) : null;
+  // Available = what is left now + this truck's own saved bags (they are being replaced).
+  const wagonAvail = currentWagon
+    ? Number(currentWagon.balanceBags || 0) + (Number(currentWagon.id) === Number(existingWagonId) ? existingBags : 0)
+    : null;
+  const wagonRemaining = wagonAvail != null ? wagonAvail - (Number(editBags) || 0) : null;
 
-  const setTotal = Number(editSet?.totalBags || wagonTotal);
-  const setRemaining = setTotal > 0 ? (setTotal - (Number(editBags) || 0)) : null;
+  const setTotal = Number(editSet?.totalBags || 0);
+  const setAvail = editSet
+    ? Number(editSet.balanceBags || 0) + (Number(editSet.setNo) === existingSetNo ? existingBags : 0)
+    : null;
+  const setRemaining = setAvail != null ? setAvail - (Number(editBags) || 0) : null;
 
   async function handleSaveEdit(e) {
     e.preventDefault();
@@ -108,8 +121,8 @@ export default function Loads() {
       setEditError('Choose a wagon.');
       return;
     }
-    if (wagonTotal > 0 && count > wagonTotal) {
-      setEditError(`Wagon ${currentWagon.wagonNo} only has ${wagonTotal} total bags.`);
+    if (wagonAvail != null && count > wagonAvail) {
+      setEditError(`Wagon ${currentWagon.wagonNo} has only ${Math.max(wagonAvail, 0)} bags left (total ${wagonTotal}).`);
       return;
     }
     setEditBusy(true);
@@ -151,9 +164,13 @@ export default function Loads() {
 
   const totalBagsTaken = trucks.reduce((sum, t) => sum + (Number(t.load?.bags) || 0), 0);
   const loadedTrucksCount = trucks.filter((t) => t.load?.bags != null).length;
-  const openedSets = trucks[0]?.sets || [];
+  // Sets of every open RR (two RRs can be open at once), counted once per RR.
+  const setsByRr = new Map(trucks.map((t) => [t.receiptId, t.sets || []]));
+  const openedSets = [...setsByRr.values()].flat();
   const totalReceiptBags = openedSets.reduce((sum, s) => sum + (Number(s.totalBags) || 0), 0);
-  const balanceReceiptBags = totalReceiptBags > 0 ? totalReceiptBags - totalBagsTaken : null;
+  const balanceReceiptBags = openedSets.length
+    ? openedSets.reduce((sum, s) => sum + (Number(s.balanceBags) || 0), 0)
+    : null;
 
   return (
     <div>
@@ -324,17 +341,17 @@ export default function Loads() {
                 <div style={{ padding: '10px 12px', background: '#f0fdf4', borderRadius: '8px', border: '1px solid #bbf7d0', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ fontWeight: 600, color: '#166534' }}>Wagon ({currentWagon.wagonNo}):</span>
-                    <span>Total: <strong>{wagonTotal}</strong> bags</span>
+                    <span>Total: <strong>{wagonTotal}</strong> · Available: <strong>{wagonAvail}</strong></span>
                   </div>
                   {editSet && (
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ fontWeight: 600, color: '#166534' }}>Set {editSet.setNo}:</span>
-                      <span>Total: <strong>{setTotal || '—'}</strong> bags</span>
+                      <span>Total: <strong>{setTotal || '—'}</strong> · Available: <strong>{setAvail}</strong></span>
                     </div>
                   )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4px', paddingTop: '4px', borderTop: '1px solid #bbf7d0', fontWeight: 700 }}>
                     <span style={{ color: '#166534' }}>After this load:</span>
-                    <span style={{ color: (wagonRemaining ?? 0) < 0 ? '#dc2626' : '#15803d' }}>
+                    <span style={{ color: (wagonRemaining ?? 0) < 0 || (setRemaining ?? 0) < 0 ? '#dc2626' : '#15803d' }}>
                       Wagon bal: {wagonRemaining != null ? wagonRemaining : '—'} · Set bal: {setRemaining != null ? setRemaining : '—'}
                     </span>
                   </div>

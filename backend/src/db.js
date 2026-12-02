@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS trucks (
 
 CREATE TABLE IF NOT EXISTS loads (
   id SERIAL PRIMARY KEY,
-  truck_id INTEGER NOT NULL UNIQUE REFERENCES trucks(id),
+  truck_id INTEGER NOT NULL REFERENCES trucks(id),
   bags INTEGER NOT NULL CHECK (bags > 0),
   set_no INTEGER NOT NULL CHECK (set_no BETWEEN 1 AND 18),
   created_by INTEGER NOT NULL REFERENCES users(id),
@@ -222,6 +222,17 @@ export async function initDb() {
   await pool.query('ALTER TABLE trucks ADD COLUMN IF NOT EXISTS party_id INTEGER REFERENCES parties(id)');
   await pool.query('ALTER TABLE trucks ADD COLUMN IF NOT EXISTS unit_id INTEGER REFERENCES party_units(id)');
   await pool.query('ALTER TABLE loads ADD COLUMN IF NOT EXISTS wagon_id INTEGER REFERENCES wagons(id)');
+  // A truck can take bags from several sets and wagons: one load line per wagon.
+  await pool.query('ALTER TABLE loads DROP CONSTRAINT IF EXISTS loads_truck_id_key');
+  await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS loads_truck_wagon_key ON loads (truck_id, wagon_id)');
+  await pool.query('CREATE INDEX IF NOT EXISTS loads_truck_idx ON loads (truck_id)');
+  await pool.query('CREATE INDEX IF NOT EXISTS loads_wagon_idx ON loads (wagon_id)');
+  // Repair: a load's set number always matches its wagon's set.
+  await pool.query(`
+    UPDATE loads l SET set_no = w.shed_no::int
+    FROM wagons w
+    WHERE w.id = l.wagon_id AND w.shed_no ~ '^[0-9]+$' AND l.set_no::text <> w.shed_no
+  `);
   await seedParties();
   await pool.query(`
     INSERT INTO rr_masters (file_name, file_path, file_hash, rr_no, uploaded_at, uploaded_by, receipt_id)

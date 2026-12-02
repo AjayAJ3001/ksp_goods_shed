@@ -1,3 +1,5 @@
+import { brandHeader } from './printBrand';
+
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({
     '&': '&amp;',
@@ -53,7 +55,8 @@ export function receiptDocument(receipt) {
   </style>
 </head>
 <body>
-  <div class="mark">GOODS SHED</div>
+  ${brandHeader('page')}
+  <div style="height:4px;background:#0B1B33;border-bottom:4px solid #E0A020;margin:10px 0 14px;"></div>
   <h1>RR ${escapeHtml(receipt.rrNo)}</h1>
   <p>${escapeHtml(receipt.rrLine)}</p>
   <p>${escapeHtml(receipt.commodityLine)}</p>

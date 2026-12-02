@@ -7,7 +7,7 @@ function stateOf(receipt) {
   if (receipt.closed) return 'Closed RR';
   if (receipt.status === 'submitted' && receipt.started) return 'Active RR';
   if (receipt.status === 'submitted') return 'Waiting';
-  return 'Needs set no';
+  return 'Details pending';
 }
 
 export default function Receipts() {
@@ -88,13 +88,13 @@ export default function Receipts() {
                 <td className="action-cell">
                   <div className="row-actions">
                   <Link className="btn ghost" to={`/receipts/${receipt.id}`}>{receipt.status === 'draft' ? 'Finish' : 'Open RR'}</Link>
-                  {user.role === 'owner' && receipt.status === 'submitted' && !receipt.closed && !receipt.started ? (
+                  {receipt.status === 'submitted' && !receipt.closed && !receipt.started ? (
                     <button className="btn" type="button" onClick={() => startReceipt(receipt.id)}>Start RR</button>
                   ) : null}
                   {receipt.started && !receipt.closed ? (
                     <Link className="btn danger" to={`/receipts/${receipt.id}/close`}>RR closed</Link>
                   ) : null}
-                  {user.role === 'owner' && receipt.closed ? (
+                  {receipt.closed ? (
                     <button className="btn ghost" type="button" onClick={() => openReceipt(receipt.id)}>Reopen RR</button>
                   ) : null}
                   </div>

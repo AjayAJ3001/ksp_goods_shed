@@ -51,6 +51,7 @@ export default function ReceiptDetail() {
   }
 
   const saved = receipt.status === 'submitted';
+  const justUploaded = new URLSearchParams(window.location.search).get('new') === '1';
 
   async function save(event) {
     event.preventDefault();
@@ -94,7 +95,7 @@ export default function ReceiptDetail() {
               <button className="btn ghost" type="button" onClick={() => run(downloadReceipt)}>Download</button>
               <button className="btn ghost" type="button" onClick={() => run(() => openPdf(receipt.id))}>Original PDF</button>
               {!receipt.closed ? <Link className="btn danger" to={`/receipts/${receipt.id}/close`}>RR closed</Link> : null}
-              {user.role === 'owner' && receipt.closed ? (
+              {receipt.closed ? (
                 <button className="btn" type="button" onClick={() => {
                   setError('');
                   api(`/api/receipts/${receipt.id}/open`, { method: 'POST' })
@@ -109,6 +110,11 @@ export default function ReceiptDetail() {
         </div>
       </div>
       {error && <div className="banner">{error}</div>}
+      {!saved && (
+        <div className="banner pending-banner">
+          {justUploaded ? 'RR saved. ' : ''}Party name and set no are pending. Enter them now, or come back later from the RR register.
+        </div>
+      )}
       <section className="card section">
         <p className="rr-line">{receipt.rrLine}</p>
         <p className="rr-line">{receipt.commodityLine}</p>
@@ -165,7 +171,7 @@ export default function ReceiptDetail() {
                   <td>{wagon.articleCount}</td>
                   <td>
                     <input
-                      value={wagon.shedNo}
+                      value={wagon.shedNo || ''}
                       onChange={(e) => setReceipt((current) => ({
                         ...current,
                         wagons: current.wagons.map((item) => item.id === wagon.id ? { ...item, shedNo: e.target.value } : item),
@@ -190,7 +196,10 @@ export default function ReceiptDetail() {
           <datalist id="party-names">
             {parties.map((party) => <option key={party.id} value={party.name} />)}
           </datalist>
-          <button className="btn" disabled={busy} type="submit" style={{ marginTop: 16 }}>{busy ? 'Saving…' : 'Submit'}</button>
+          <div className="tools" style={{ marginTop: 16 }}>
+            <button className="btn" disabled={busy} type="submit">{busy ? 'Saving…' : 'Submit'}</button>
+            <Link className="btn ghost" to="/receipts">Enter details later</Link>
+          </div>
         </section>
       )}
     </form>

@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState } from 'react';
+import kspLogo from './assets/ksp-logo.png';
 import { Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
 import { api, clearSession, getStoredUser } from './api';
 import AuditLog from './pages/AuditLog';
@@ -48,8 +49,11 @@ function Shell() {
       <aside className={menuOpen ? 'side menu-open' : 'side'}>
         <div className="brand-row">
           <div className="brand-lockup">
-            <div className="mark">Admin panel</div>
-            <h1>KSP Goods Shed</h1>
+            <img className="brand-logo" src={kspLogo} alt="" />
+            <div>
+              <div className="mark">Admin panel</div>
+              <h1>KSP Goods Shed</h1>
+            </div>
           </div>
           <button className="menu-toggle" type="button" aria-label="Menu" onClick={() => setMenuOpen((open) => !open)}>
             {menuOpen ? 'Close' : 'Menu'}
@@ -63,8 +67,8 @@ function Shell() {
           <NavLink to="/receipts"><Icon name="receipts" />RR register</NavLink>
           <NavLink to="/trucks"><Icon name="truck" />Truck entry</NavLink>
           <NavLink to="/loads"><Icon name="load" />Load entry</NavLink>
-          {user.role === 'owner' && <NavLink to="/reports"><Icon name="reports" />Reports</NavLink>}
-          {user.role === 'owner' && <NavLink to="/audit"><Icon name="audit" />Audit log</NavLink>}
+          {<NavLink to="/reports"><Icon name="reports" />Reports</NavLink>}
+          {<NavLink to="/audit"><Icon name="audit" />Audit log</NavLink>}
           <div className="nav-label">Masters</div>
           <NavLink to="/parties"><Icon name="parties" />Parties and units</NavLink>
           <NavLink to="/rr-master"><Icon name="master" />RR Master</NavLink>
@@ -114,8 +118,8 @@ export default function App() {
           <Route path="loads" element={<Loads />} />
           <Route path="loads/closed/:id" element={<ClosedLoad />} />
           <Route path="receipts" element={<Receipts />} />
-          <Route path="reports" element={user?.role === 'owner' ? <Reports /> : <Navigate to="/" replace />} />
-          <Route path="audit" element={user?.role === 'owner' ? <AuditLog /> : <Navigate to="/" replace />} />
+          <Route path="reports" element={<Reports />} />
+          <Route path="audit" element={<AuditLog />} />
           <Route path="profile" element={<Profile />} />
           <Route path="rr-master" element={<RrMaster />} />
           <Route path="uploaded-pdfs" element={<Navigate to="/rr-master" replace />} />

@@ -150,6 +150,7 @@ input:focus, .search:focus { outline: 2px solid rgba(255, 193, 7, 0.45); border-
   line-height: 1.4;
 }
 .banner a { font-weight: 650; }
+.banner.pending-banner { background: #FFF3C4; border-color: #F6D35B; color: #8A5A00; }
 .alert-mask {
   position: fixed;
   inset: 0;
@@ -463,4 +464,12 @@ tbody tr { cursor: pointer; }
   .page-title { flex-direction: column; align-items: stretch; }
   .page-title .search { width: 100%; }
   .login-card h1 { font-size: 28px; }
+}
+
+/* KSP Goods Shed logo */
+.brand-lockup { display: flex; align-items: center; gap: 12px; }
+.brand-logo { width: 56px; height: 56px; flex: none; }
+.login-logo { display: block; width: 104px; height: 104px; margin: 0 auto 10px; }
+@media (max-width: 720px) {
+  .brand-logo { width: 40px; height: 40px; }
 }
