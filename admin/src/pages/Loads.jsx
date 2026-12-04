@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { bagTotals, lineSets, loadSetsLabel } from '../sharedSets';
 
 function calcTrip(truck, list = []) {
   if (truck.trip && Number(truck.trip) > 1) return truck.trip;
@@ -167,10 +168,10 @@ export default function Loads() {
   // Sets of every open RR (two RRs can be open at once), counted once per RR.
   const setsByRr = new Map(trucks.map((t) => [t.receiptId, t.sets || []]));
   const openedSets = [...setsByRr.values()].flat();
-  const totalReceiptBags = openedSets.reduce((sum, s) => sum + (Number(s.totalBags) || 0), 0);
-  const balanceReceiptBags = openedSets.length
-    ? openedSets.reduce((sum, s) => sum + (Number(s.balanceBags) || 0), 0)
-    : null;
+  // Each wagon counted once (a shared wagon is listed under each of its sets).
+  const rrBags = bagTotals(openedSets);
+  const totalReceiptBags = rrBags.totalBags;
+  const balanceReceiptBags = openedSets.length ? rrBags.balanceBags : null;
 
   return (
     <div>
@@ -209,7 +210,10 @@ export default function Loads() {
                   <td>Trip {calcTrip(truck, trucks)}</td>
                   <td>{truck.rrNo}{truck.closed && !truck.load ? ' · closed' : ''}</td>
                   <td>{truck.load ? truck.load.bags : truck.closed ? 'Not entered' : '—'}</td>
-                  <td>{truck.load ? truck.load.setNo : truck.closed ? 'Not entered' : '—'}</td>
+                  <td>
+                    {truck.load ? (loadSetsLabel(truck.sets, truck.load.lines) || truck.load.setNo) : truck.closed ? 'Not entered' : '—'}
+                    {truck.load && (truck.load.lines || []).some((line) => lineSets(truck.sets, line).shared) ? <span className="shared-badge">Shared wagon</span> : null}
+                  </td>
                   <td>{truck.load?.wagonNo || (truck.closed ? 'Not entered' : '—')}</td>
                   <td>{truck.deliveryTo || '—'}</td>
                   <td>
@@ -331,7 +335,7 @@ export default function Loads() {
                       : w.balanceBags;
                     return (
                       <option key={w.id} value={w.id}>
-                        {w.wagonNo} ({avail} bags available)
+                        {w.wagonNo} ({avail} bags available){w.shared ? ` · shared: Set ${(w.setNos || []).join(' + ')}` : ''}
                       </option>
                     );
                   })}

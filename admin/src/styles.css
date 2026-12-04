@@ -473,3 +473,18 @@ tbody tr { cursor: pointer; }
 @media (max-width: 720px) {
   .brand-logo { width: 40px; height: 40px; }
 }
+
+/* RR summary on the RR page */
+.rr-summary { display: grid; gap: 14px; }
+.rr-summary .section-head { padding: 0; }
+.rr-summary .stats { margin: 0; }
+.rr-summary .stat strong { font-size: 30px; }
+.rr-summary .stat strong.negative { color: var(--danger); }
+@media (max-width: 720px) {
+  .rr-summary .stats { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* Shared wagons (one wagon in two sets, e.g. "1,2") */
+tr.shared-row td { background: #FDF4FF; }
+tr.shared-row td:first-child { box-shadow: inset 4px 0 0 #C026D3; }
+.shared-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #A21CAF; color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; }

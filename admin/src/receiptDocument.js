@@ -1,4 +1,5 @@
 import { brandHeader } from './printBrand';
+import { groupWagonsBySet, setsLabel } from './sharedSets';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -10,14 +11,9 @@ function escapeHtml(value) {
   }[char]));
 }
 
+/** [setNo, wagons] pairs; a shared wagon ("1,2") is listed under each of its sets. */
 function groupsFor(wagons) {
-  const grouped = new Map();
-  for (const wagon of wagons || []) {
-    const setNo = String(wagon.shedNo || '').trim() || '—';
-    if (!grouped.has(setNo)) grouped.set(setNo, []);
-    grouped.get(setNo).push(wagon);
-  }
-  return [...grouped.entries()].sort(([a], [b]) => Number(a) - Number(b));
+  return groupWagonsBySet(wagons).map((group) => [group.setNo, group.wagons]);
 }
 
 export function receiptDocument(receipt) {
@@ -29,11 +25,11 @@ export function receiptDocument(receipt) {
       <thead><tr><th>S.no</th><th>Owning Rly</th><th>Type</th><th>Wagon No</th><th>No. of Article</th></tr></thead>
       <tbody>
         ${wagons.map((wagon) => `
-          <tr>
+          <tr${wagon.shared ? ' style="background:#FDF4FF"' : ''}>
             <td>${escapeHtml(wagon.sno)}</td>
             <td>${escapeHtml(wagon.owningRly)}</td>
             <td>${escapeHtml(wagon.wagonType)}</td>
-            <td>${escapeHtml(wagon.wagonNo)}</td>
+            <td>${escapeHtml(wagon.wagonNo)}${wagon.shared ? `<br/><b style="color:#A21CAF">Shared · ${escapeHtml(setsLabel(wagon.shedNo))}</b>` : ''}</td>
             <td>${escapeHtml(wagon.articleCount)}</td>
           </tr>`).join('')}
       </tbody>

@@ -33,7 +33,9 @@ function closeDocument(report) {
   <p>${escapeHtml(report.rrLine)}</p>
   <p>Commodity: ${escapeHtml(report.commodity)}</p>
   <p>Party name: ${escapeHtml(report.partyName)}</p>
+  <p class="total">Total RR bags: ${escapeHtml(report.totalBags ?? '—')}</p>
   <p class="total">Total bags taken: ${escapeHtml(report.totalBagsTaken)}</p>
+  <p class="total">Balance bags: ${escapeHtml(report.balanceBags ?? '—')}</p>
   <p class="total">Trucks taken: ${escapeHtml(report.trucksTaken)}</p>
   <table><thead><tr><th>S.no</th><th>Truck number</th><th>Set no</th><th>Bags</th><th>Delivery to</th></tr></thead>
   <tbody>${rows || '<tr><td colspan="5">No trucks taken</td></tr>'}</tbody></table>
@@ -129,7 +131,7 @@ export default function RrClose() {
         <div className="tools">
           <button className="btn" type="button" onClick={() => run(() => openDocument(report))}>View</button>
           <button className="btn" type="button" onClick={() => run(() => { const popup = openDocument(report); popup.focus(); popup.print(); })}>Print</button>
-          <button className="btn gold" type="button" onClick={() => run(() => navigator.share ? navigator.share({ title: `RR closed ${report.rrNo}`, text: `Total bags taken: ${report.totalBagsTaken}\nTrucks taken: ${report.trucksTaken}` }) : openDocument(report))}>Share</button>
+          <button className="btn gold" type="button" onClick={() => run(() => navigator.share ? navigator.share({ title: `RR closed ${report.rrNo}`, text: `Total RR bags: ${report.totalBags ?? '—'}\nTotal bags taken: ${report.totalBagsTaken}\nBalance bags: ${report.balanceBags ?? '—'}\nTrucks taken: ${report.trucksTaken}` }) : openDocument(report))}>Share</button>
           <button className="btn ghost" type="button" onClick={() => run(() => {
             const blob = new Blob([closeDocument(report)], { type: 'text/html' });
             const url = URL.createObjectURL(blob);
@@ -154,7 +156,9 @@ export default function RrClose() {
       <section className="card section">
         <p className="rr-line">{report.rrLine}</p>
         <p className="rr-line">Party name: {report.partyName || '—'}</p>
+        <p className="rr-line"><strong>Total RR bags: {report.totalBags ?? '—'}</strong></p>
         <p className="rr-line"><strong>Total bags taken: {report.totalBagsTaken}</strong></p>
+        <p className="rr-line"><strong>Balance bags: {report.balanceBags ?? '—'}</strong></p>
         <p className="rr-line"><strong>Trucks taken: {report.trucksTaken}</strong></p>
       </section>
       <section className="card table-wrap">

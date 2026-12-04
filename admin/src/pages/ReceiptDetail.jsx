@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { api, formatWhen, openPdf } from '../api';
 import { useAuth } from '../App';
 import { downloadReceipt, printReceipt, shareReceipt } from '../receiptDocument';
+import { downloadSummary, printSummary, shareSummary, viewSummary } from '../rrSummaryDocument';
+import { groupWagonsBySet, isShared, setsLabel } from '../sharedSets';
 
 function expandedPartyName(parties, typed, previous = '') {
   const query = String(typed || '').trim().toLowerCase();
@@ -12,17 +14,8 @@ function expandedPartyName(parties, typed, previous = '') {
   return typed;
 }
 
-function groupsFor(wagons) {
-  const grouped = new Map();
-  for (const wagon of wagons || []) {
-    const setNo = String(wagon.shedNo || '').trim() || '—';
-    if (!grouped.has(setNo)) grouped.set(setNo, []);
-    grouped.get(setNo).push(wagon);
-  }
-  return [...grouped.entries()]
-    .sort(([a], [b]) => Number(a) - Number(b))
-    .map(([setNo, items]) => ({ setNo, wagons: items }));
-}
+/** Saved RR: wagons by set; a shared wagon ("1,2") shows under each of its sets. */
+const groupsFor = groupWagonsBySet;
 
 export default function ReceiptDetail() {
   const { user } = useAuth();
@@ -32,6 +25,7 @@ export default function ReceiptDetail() {
   const [parties, setParties] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState(null);
 
   useEffect(() => {
     api('/api/parties').then((data) => setParties(data.parties || [])).catch(() => {});
@@ -44,6 +38,10 @@ export default function ReceiptDetail() {
         setPartyName(data.receipt.partyName || '');
       })
       .catch((err) => setError(err.message));
+    // Trucks used, bags taken and balance for this RR (no card if the server is older).
+    api(`/api/receipts/${id}/summary`)
+      .then((data) => setSummary(data.summary || null))
+      .catch(() => setSummary(null));
   }, [id]);
 
   if (!receipt) {
@@ -120,6 +118,47 @@ export default function ReceiptDetail() {
         <p className="rr-line">{receipt.commodityLine}</p>
         {saved && <p className="rr-line">Party name: {receipt.partyName}</p>}
       </section>
+      {saved && summary ? (
+        <section className="card section rr-summary">
+          <div className="section-head">
+            <h2>RR summary</h2>
+            <div className="tools">
+              <button className="btn" type="button" onClick={() => run(() => viewSummary(summary))}>View</button>
+              <button className="btn" type="button" onClick={() => run(() => printSummary(summary))}>Print</button>
+              <button className="btn gold" type="button" onClick={() => run(() => shareSummary(summary))}>Share</button>
+              <button className="btn ghost" type="button" onClick={() => run(() => downloadSummary(summary))}>Download</button>
+            </div>
+          </div>
+          <div className="stats">
+            <article className="card stat"><span>Trucks used</span><strong>{summary.vehicleCount ?? 0}</strong></article>
+            <article className="card stat"><span>Total bags</span><strong>{summary.totalBags ?? 0}</strong></article>
+            <article className="card stat"><span>Bags taken</span><strong>{summary.bagsTaken ?? 0}</strong></article>
+            <article className="card stat"><span>Balance bags</span><strong className={summary.balanceBags < 0 ? 'negative' : ''}>{summary.balanceBags ?? 0}</strong></article>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Set</th><th>Total bags</th><th>Bags taken</th><th>Balance</th><th>Trucks</th></tr></thead>
+              <tbody>
+                {(summary.sets || []).map((set) => (
+                  <tr key={set.setNo} className={set.shared ? 'shared-row' : ''}><td>Set {set.setNo}{set.shared ? <span className="shared-badge">shared with Set {(set.sharedWith || []).join(', ')}</span> : null}</td><td>{set.totalBags}</td><td>{set.bagsTaken}</td><td>{set.balanceBags}</td><td>{set.vehicleCount}</td></tr>
+                ))}
+                {!summary.sets?.length ? <tr><td colSpan="5">No sets</td></tr> : null}
+              </tbody>
+            </table>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>S.no</th><th>Truck number</th><th>Trip</th><th>Set</th><th>Wagon no</th><th>Bags</th><th>Delivery to</th></tr></thead>
+              <tbody>
+                {(summary.vehicles || []).map((v, index) => (
+                  <tr key={`${v.truckId}-${v.wagonNo}-${index}`}><td>{v.sno}</td><td><strong>{v.truckNo}</strong></td><td>Trip {v.trip}</td><td>Set {v.setNo}</td><td>{v.wagonNo || '—'}</td><td>{v.bags}</td><td>{v.deliveryTo || '—'}</td></tr>
+                ))}
+                {!summary.vehicles?.length ? <tr><td colSpan="7">No truck has taken bags yet</td></tr> : null}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
       {saved ? groupsFor(receipt.wagons).map((group) => (
         <section key={group.setNo} className="card table-wrap">
           <h2 className="set-title">Set no: {group.setNo}</h2>
@@ -137,12 +176,12 @@ export default function ReceiptDetail() {
             </thead>
             <tbody>
               {group.wagons.map((wagon) => (
-                <tr key={wagon.id}>
+                <tr key={wagon.id} className={wagon.shared ? 'shared-row' : ''}>
                   <td>{wagon.sno}</td>
                   <td>{wagon.owningRly}</td>
                   <td>{wagon.wagonType}</td>
-                  <td>{wagon.wagonNo}</td>
-                  <td>{wagon.articleCount}</td>
+                  <td>{wagon.wagonNo}{wagon.shared ? <span className="shared-badge">Shared · {setsLabel(wagon.shedNo)}</span> : null}</td>
+                  <td>{wagon.articleCount}{wagon.shared ? <div className="meta">one balance for both sets</div> : null}</td>
                 </tr>
               ))}
             </tbody>
@@ -163,14 +202,16 @@ export default function ReceiptDetail() {
             </thead>
             <tbody>
               {receipt.wagons.map((wagon) => (
-                <tr key={wagon.id}>
+                <tr key={wagon.id} className={isShared(wagon.shedNo) ? 'shared-row' : ''}>
                   <td>{wagon.sno}</td>
                   <td>{wagon.owningRly}</td>
                   <td>{wagon.wagonType}</td>
-                  <td>{wagon.wagonNo}</td>
+                  <td>{wagon.wagonNo}{isShared(wagon.shedNo) ? <span className="shared-badge">Shared · {setsLabel(wagon.shedNo)}</span> : null}</td>
                   <td>{wagon.articleCount}</td>
                   <td>
                     <input
+                      placeholder="e.g. 3 or 1,2"
+                      title="One set (3), or two sets sharing this wagon (1,2)"
                       value={wagon.shedNo || ''}
                       onChange={(e) => setReceipt((current) => ({
                         ...current,

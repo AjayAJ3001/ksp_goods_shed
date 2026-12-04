@@ -227,11 +227,13 @@ export async function initDb() {
   await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS loads_truck_wagon_key ON loads (truck_id, wagon_id)');
   await pool.query('CREATE INDEX IF NOT EXISTS loads_truck_idx ON loads (truck_id)');
   await pool.query('CREATE INDEX IF NOT EXISTS loads_wagon_idx ON loads (wagon_id)');
-  // Repair: a load's set number always matches its wagon's set.
+  // Repair: a load's set number is always one of its wagon's sets ("1,2" = shared by set 1 and 2).
   await pool.query(`
-    UPDATE loads l SET set_no = w.shed_no::int
+    UPDATE loads l SET set_no = split_part(w.shed_no, ',', 1)::int
     FROM wagons w
-    WHERE w.id = l.wagon_id AND w.shed_no ~ '^[0-9]+$' AND l.set_no::text <> w.shed_no
+    WHERE w.id = l.wagon_id
+      AND w.shed_no ~ '^[0-9]+(,[0-9]+)*$'
+      AND NOT (l.set_no::text = ANY (string_to_array(w.shed_no, ',')))
   `);
   await seedParties();
   await pool.query(`
