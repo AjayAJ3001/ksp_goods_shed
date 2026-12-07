@@ -884,6 +884,9 @@ app.post('/api/receipts/submit', requireAuth, async (req, res, next) => {
     }
 
     const parsed = pending.meta.parsed;
+    // Material name read from the PDF can be corrected before saving.
+    const editedCommodity = String(req.body.commodityDescription ?? '').trim();
+    const commodityDescription = editedCommodity || parsed.commodityDescription;
     const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     const dir = path.join(storageRoot, day);
     fs.mkdirSync(dir, { recursive: true });
@@ -909,7 +912,7 @@ app.post('/api/receipts/submit', requireAuth, async (req, res, next) => {
           parsed.fnr,
           parsed.stationFrom,
           parsed.stationTo,
-          parsed.commodityDescription,
+          commodityDescription,
           parsed.consignorCode,
           parsed.consigneeCode,
           partyName || null,
@@ -952,6 +955,23 @@ app.post('/api/receipts/submit', requireAuth, async (req, res, next) => {
     } finally {
       client.release();
     }
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Edit the material (commodity) name of a saved RR. */
+app.post('/api/receipts/:id/commodity', requireAuth, async (req, res, next) => {
+  try {
+    const commodity = String(req.body.commodityDescription ?? '').trim();
+    if (!commodity) return res.status(400).json({ error: 'Enter the material name.' });
+    const updated = await pool.query(
+      'UPDATE receipts SET commodity_description = $1 WHERE id = $2 RETURNING id',
+      [commodity, req.params.id]
+    );
+    if (!updated.rowCount) return res.status(404).json({ error: 'Receipt not found.' });
+    const saved = await pool.query(`${receiptSelect} WHERE r.id = $1`, [req.params.id]);
+    res.json({ receipt: mapReceipt(saved.rows[0], await wagonsFor(req.params.id), await setsFor(req.params.id)) });
   } catch (error) {
     next(error);
   }
