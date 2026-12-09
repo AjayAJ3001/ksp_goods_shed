@@ -140,7 +140,14 @@ export default function ReceiptDetail() {
               <thead><tr><th>Set</th><th>Total bags</th><th>Bags taken</th><th>Balance</th><th>Trucks</th></tr></thead>
               <tbody>
                 {(summary.sets || []).map((set) => (
-                  <tr key={set.setNo} className={set.shared ? 'shared-row' : ''}><td>Set {set.setNo}{set.shared ? <span className="shared-badge">shared with Set {(set.sharedWith || []).join(', ')}</span> : null}</td><td>{set.totalBags}</td><td>{set.bagsTaken}</td><td>{set.balanceBags}</td><td>{set.vehicleCount}</td></tr>
+                  <tr key={set.setNo}><td>Set {set.setNo}{set.sharedTaken ? <span className="shared-badge">+ {set.sharedTaken} from shared wagon</span> : null}</td><td>{set.totalBags}</td><td>{set.bagsTaken}</td><td>{set.balanceBags}</td><td>{set.vehicleCount}</td></tr>
+                ))}
+                {/* Shared wagons: separate rows with their own balance. */}
+                {(summary.sharedWagons || []).map((wagon) => (
+                  <tr key={`shared-${wagon.id}`} className="shared-row">
+                    <td>Shared wagon {wagon.wagonNo} (Sets {wagon.setNos.join(',')})<span className="shared-badge">{wagon.bySet.map((part) => `Set ${part.setNo}: ${part.bags}`).join(' · ')}</span></td>
+                    <td>{wagon.totalBags}</td><td>{wagon.bagsTaken}</td><td>{wagon.balanceBags}</td><td></td>
+                  </tr>
                 ))}
                 {!summary.sets?.length ? <tr><td colSpan="5">No sets</td></tr> : null}
               </tbody>
@@ -181,7 +188,7 @@ export default function ReceiptDetail() {
                   <td>{wagon.owningRly}</td>
                   <td>{wagon.wagonType}</td>
                   <td>{wagon.wagonNo}{wagon.shared ? <span className="shared-badge">Shared · {setsLabel(wagon.shedNo)}</span> : null}</td>
-                  <td>{wagon.articleCount}{wagon.shared ? <div className="meta">one balance for both sets</div> : null}</td>
+                  <td>{wagon.articleCount}{wagon.shared ? <div className="meta">shared wagon · separate balance (not in set totals)</div> : null}</td>
                 </tr>
               ))}
             </tbody>

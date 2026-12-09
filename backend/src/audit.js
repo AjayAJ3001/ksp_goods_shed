@@ -29,6 +29,7 @@ function actionFor(req) {
   if (method === 'POST' && path === '/api/receipts/upload') return { label: 'Uploaded an RR PDF', detail: '' };
   if (method === 'POST' && path === '/api/receipts/submit') return { label: 'Saved an RR', detail: text(body.partyName) ? `Party ${text(body.partyName)}` : '' };
   if (method === 'POST' && /^\/api\/receipts\/\d+\/submit$/.test(path)) return { label: 'Saved an RR', detail: text(body.partyName) ? `Party ${text(body.partyName)}` : '' };
+  if (method === 'POST' && /^\/api\/receipts\/\d+\/commodity$/.test(path)) return { label: 'Edited RR material', detail: text(body.commodityDescription) };
   if (method === 'POST' && /^\/api\/receipts\/\d+\/close$/.test(path)) return { label: 'Closed an RR', detail: '' };
   if (method === 'POST' && /^\/api\/receipts\/\d+\/open$/.test(path)) return { label: 'Reopened an RR', detail: '' };
   if (method === 'POST' && path === '/api/trucks') return { label: 'Added a truck', detail: text(body.truckNo) ? `Truck ${text(body.truckNo)}` : '' };

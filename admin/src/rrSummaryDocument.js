@@ -44,7 +44,16 @@ function fieldRows(fields) {
 
 export function summaryDocument(rr) {
   const setRows = (rr.sets || []).map((set) => `
-    <tr><td>Set ${show(set.setNo)}${set.shared ? `<br/><b style="color:#A21CAF">shared with Set ${escapeHtml((set.sharedWith || []).join(', '))}</b>` : ''}</td><td>${show(set.totalBags)}</td><td>${show(set.bagsTaken)}</td><td>${show(set.balanceBags)}</td><td>${show(set.vehicleCount)}</td></tr>`).join('');
+    <tr><td>Set ${show(set.setNo)}${set.sharedTaken ? `<br/><b style="color:#A21CAF">+ ${escapeHtml(set.sharedTaken)} from shared wagon</b>` : ''}</td><td>${show(set.totalBags)}</td><td>${show(set.bagsTaken)}</td><td>${show(set.balanceBags)}</td><td>${show(set.vehicleCount)}</td></tr>`).join('');
+  // Shared wagons: separate rows with their own balance and which set took how many.
+  const shared = rr.sharedWagons || [];
+  const sharedRows = shared.map((wagon) => `
+    <tr style="background:#FDF4FF"><td>Shared wagon ${escapeHtml(wagon.wagonNo)} (Sets ${escapeHtml(wagon.setNos.join(','))})<br/><b style="color:#A21CAF">${escapeHtml(wagon.bySet.map((part) => `Set ${part.setNo}: ${part.bags}`).join(' · '))}</b></td><td>${show(wagon.totalBags)}</td><td>${show(wagon.bagsTaken)}</td><td>${show(wagon.balanceBags)}</td><td></td></tr>`).join('');
+  const sum = (list, key) => list.reduce((total, item) => total + (Number(item[key]) || 0), 0);
+  const sets = rr.sets || [];
+  const totalRow = sets.length
+    ? `<tr style="font-weight:800;background:#FFF6DB"><td>TOTAL</td><td>${show(sum(sets, 'totalBags') + sum(shared, 'totalBags'))}</td><td>${show(sum(sets, 'bagsTaken') + sum(shared, 'bagsTaken'))}</td><td>${show(sum(sets, 'balanceBags') + sum(shared, 'balanceBags'))}</td><td>${show(rr.vehicleCount)}</td></tr>`
+    : '';
   const truckRows = (rr.vehicles || []).map((v) => `
     <tr><td>${show(v.sno)}</td><td>${show(v.truckNo)}</td><td>${show(v.trip)}</td><td>Set ${show(v.setNo)}</td><td>${show(v.wagonNo)}</td><td>${show(v.bags)}</td><td>${show(v.deliveryTo)}</td></tr>`).join('');
   return `<!DOCTYPE html>
@@ -84,9 +93,9 @@ export function summaryDocument(rr) {
   <h2>Set-wise bags</h2>
   <table class="data">
     <thead><tr><th>Set</th><th>Total bags</th><th>Bags taken</th><th>Balance</th><th>Trucks</th></tr></thead>
-    <tbody>${setRows || '<tr><td colspan="5">No sets</td></tr>'}</tbody>
+    <tbody>${setRows ? setRows + sharedRows + totalRow : '<tr><td colspan="5">No sets</td></tr>'}</tbody>
   </table>
-  ${(rr.sets || []).some((set) => set.shared) ? `<p style="font-size:11px;color:#701A75">Sets marked "shared" share a wagon with another set: that wagon has one balance, shown in each of its sets. Bags taken per set add up to the RR total; set totals and balances can add up to more.</p>` : ''}
+  ${shared.length ? `<p style="font-size:11px;color:#701A75">Set rows are each set's own wagons. A shared wagon is kept separately: bags a set takes from it ("+ … from shared wagon") reduce only the shared wagon's balance.</p>` : ''}
   <h2>Trucks</h2>
   <table class="data">
     <thead><tr><th>S.no</th><th>Truck number</th><th>Trip</th><th>Set</th><th>Wagon no</th><th>Bags</th><th>Delivery to</th></tr></thead>

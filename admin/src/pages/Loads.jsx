@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import { bagTotals, lineSets, loadSetsLabel } from '../sharedSets';
+import { bagTotals, isSharedWagon, lineSets, loadSetsLabel } from '../sharedSets';
 
 function calcTrip(truck, list = []) {
   if (truck.trip && Number(truck.trip) > 1) return truck.trip;
@@ -97,11 +97,13 @@ export default function Loads() {
     : null;
   const wagonRemaining = wagonAvail != null ? wagonAvail - (Number(editBags) || 0) : null;
 
+  // A set's balance is its own wagons only. Bags on a shared wagon reduce only that wagon.
+  const existingOnOwn = existingWagonId && !isSharedWagon(editingTruck?.sets, existingWagonId) ? existingBags : 0;
   const setTotal = Number(editSet?.totalBags || 0);
   const setAvail = editSet
-    ? Number(editSet.balanceBags || 0) + (Number(editSet.setNo) === existingSetNo ? existingBags : 0)
+    ? Number(editSet.balanceBags || 0) + (Number(editSet.setNo) === existingSetNo ? existingOnOwn : 0)
     : null;
-  const setRemaining = setAvail != null ? setAvail - (Number(editBags) || 0) : null;
+  const setRemaining = setAvail != null ? setAvail - (currentWagon?.shared ? 0 : (Number(editBags) || 0)) : null;
 
   async function handleSaveEdit(e) {
     e.preventDefault();
@@ -122,10 +124,7 @@ export default function Loads() {
       setEditError('Choose a wagon.');
       return;
     }
-    if (wagonAvail != null && count > wagonAvail) {
-      setEditError(`Wagon ${currentWagon.wagonNo} has only ${Math.max(wagonAvail, 0)} bags left (total ${wagonTotal}).`);
-      return;
-    }
+    // More bags than left is allowed: the wagon balance then goes negative.
     setEditBusy(true);
     setEditError('');
     const resolvedUnit = editUnits.find((u) => u.id === editUnitId);
@@ -212,7 +211,11 @@ export default function Loads() {
                   <td>{truck.load ? truck.load.bags : truck.closed ? 'Not entered' : '—'}</td>
                   <td>
                     {truck.load ? (loadSetsLabel(truck.sets, truck.load.lines) || truck.load.setNo) : truck.closed ? 'Not entered' : '—'}
-                    {truck.load && (truck.load.lines || []).some((line) => lineSets(truck.sets, line).shared) ? <span className="shared-badge">Shared wagon</span> : null}
+                    {truck.load && (truck.load.lines || []).some((line) => lineSets(truck.sets, line).shared) ? (
+                      <span className="shared-badge">
+                        Shared wagon · Sets {[...new Set((truck.load.lines || []).filter((line) => lineSets(truck.sets, line).shared).map((line) => lineSets(truck.sets, line).all))].join(' / ')}
+                      </span>
+                    ) : null}
                   </td>
                   <td>{truck.load?.wagonNo || (truck.closed ? 'Not entered' : '—')}</td>
                   <td>{truck.deliveryTo || '—'}</td>
@@ -310,7 +313,7 @@ export default function Loads() {
                 >
                   <option value="">Choose Set</option>
                   {editChoices.map((s) => {
-                    const sAvail = Number(s.balanceBags || 0) + (Number(s.setNo) === existingSetNo ? existingBags : 0);
+                    const sAvail = Number(s.balanceBags || 0) + (Number(s.setNo) === existingSetNo ? existingOnOwn : 0);
                     return (
                       <option key={s.setNo} value={s.setNo}>
                         Set {s.setNo} ({sAvail} bags available)

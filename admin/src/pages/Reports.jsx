@@ -47,17 +47,20 @@ function groupRows(rows, mode, filter) {
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(row);
   }
+  // One truck trip can have several rows (bags from several sets/wagons): count it once.
+  const truckCount = (items) => new Set(items.map((item) => item.truckId ?? `${item.receiptId ?? item.rrNo}-${item.sno}`)).size;
+  const bagSum = (items) => items.reduce((sum, item) => sum + (Number(item.bags) || 0), 0);
   const groups = [...grouped.entries()].map(([title, items]) => ({
     title,
     items,
-    trucks: items.length,
-    bags: items.reduce((sum, item) => sum + Number(item.bags || 0), 0),
+    trucks: truckCount(items),
+    bags: bagSum(items),
   }));
   return {
     label: MODES.find((item) => item.id === mode)?.label || 'RR No',
     groups,
-    trucksGone: groups.reduce((sum, group) => sum + group.trucks, 0),
-    totalBags: groups.reduce((sum, group) => sum + group.bags, 0),
+    trucksGone: truckCount(filtered),
+    totalBags: bagSum(filtered),
   };
 }
 
@@ -140,7 +143,7 @@ export default function Reports() {
               </thead>
               <tbody>
                 {group.items.map((item) => (
-                  <tr key={`${item.rrNo}-${item.truckNo}-${item.setNo}`}>
+                  <tr key={`${item.receiptId}-${item.truckId ?? item.sno}-${item.setNo}-${item.wagonNo}`}>
                     {reportColumns(item).map(([label, field]) => <td key={label}>{field === 0 || field ? field : '—'}</td>)}
                     <td>
                       <div className="tools">

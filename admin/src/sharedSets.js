@@ -1,6 +1,9 @@
 /**
  * Shared wagons: a wagon's set no can be one set ("3") or several sets sharing it ("1,2").
- * A shared wagon has ONE balance; trucks can take its bags under any of its sets.
+ * A shared wagon is kept SEPARATE from its sets: its own total and balance.
+ * A truck can take its bags under any of its sets; that is the set's consumption,
+ * but it reduces only the shared wagon's balance (not the set's own balance).
+ * A set's totalBags / bagsTaken / balanceBags are its own wagons only; `sharedTaken` = taken from shared wagons.
  * The same file is copied to admin/src/sharedSets.js; keep them identical.
  */
 
@@ -62,6 +65,34 @@ export function bagTotals(sets) {
 }
 
 /**
+ * The shared wagons in an RR's sets list, each once: total, taken, balance and bags taken under each set.
+ * Uses `sharedWagons` from the server when given; else works it out from the sets' wagons.
+ */
+export function sharedWagonsOf(sets, fromServer) {
+  if (Array.isArray(fromServer)) return fromServer;
+  const wagons = new Map();
+  for (const set of sets || []) {
+    for (const wagon of set.wagons || []) {
+      if (wagon.shared && !wagons.has(wagon.id)) wagons.set(wagon.id, wagon);
+    }
+  }
+  return [...wagons.values()].map((wagon) => ({
+    id: wagon.id,
+    wagonNo: wagon.wagonNo,
+    setNos: wagon.setNos || [],
+    totalBags: Number(wagon.articleCount) || 0,
+    bagsTaken: (Number(wagon.articleCount) || 0) - (Number(wagon.balanceBags) || 0),
+    balanceBags: Number(wagon.balanceBags) || 0,
+    bySet: (wagon.setNos || []).map((setNo) => ({ setNo, bags: Number(wagon.takenBySet?.[setNo]) || 0 })),
+  }));
+}
+
+/** Is this wagon (by id) a shared wagon in these sets? */
+export function isSharedWagon(sets, wagonId) {
+  return (sets || []).some((set) => (set.wagons || []).some((wagon) => Number(wagon.id) === Number(wagonId) && wagon.shared));
+}
+
+/**
  * The sets a wagon belongs to, from an RR's sets list (a shared wagon is listed under each of its sets).
  * Returns e.g. ['1', '2'] for a shared wagon, ['3'] for a normal one.
  */
@@ -76,14 +107,25 @@ export function wagonSetNos(sets, wagonId) {
   return setsOf(found.join(','));
 }
 
-/** How a load line shows its set: "1,2" (shared wagon) or "3"; falls back to the line's own set. */
+/**
+ * How a load line shows its set.
+ * `label`: the set chosen for this line ("1"), even when the wagon is shared by sets 1,2,3.
+ * `all`: every set of the wagon ("1,2,3"); `shared`: the wagon belongs to more than one set.
+ */
 export function lineSets(sets, line) {
   const nos = wagonSetNos(sets, line?.wagonId);
-  const label = nos.length ? nos.join(',') : String(line?.setNo ?? '');
-  return { label, shared: nos.length > 1 };
+  const chosen = line?.setNo != null && line.setNo !== '' ? String(line.setNo) : '';
+  const label = chosen || nos.join(',');
+  return { label, all: nos.length ? nos.join(',') : label, shared: nos.length > 1 };
 }
 
-/** Set text for a whole load (all its lines), e.g. "1,2, 3". */
+/** Text for view and print: "1", or "1 (Shared wagon: Sets 1,2,3)". */
+export function lineSetText(sets, line) {
+  const info = lineSets(sets, line);
+  return info.shared ? `${info.label} (Shared wagon: Sets ${info.all})` : info.label;
+}
+
+/** Set text for a whole load (all its lines): the chosen sets, e.g. "1, 3". */
 export function loadSetsLabel(sets, lines) {
   return [...new Set((lines || []).map((line) => lineSets(sets, line).label).filter(Boolean))].join(', ');
 }

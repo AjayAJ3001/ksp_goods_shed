@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { brandHeader } from '../printBrand';
+import { sharedWagonsOf } from '../sharedSets';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -108,14 +109,16 @@ export default function ClosedLoad() {
         <section className="card section" key={set.setNo}>
           <h2>Set no: {set.setNo}</h2>
           <p className="rr-line">Total bags: {set.totalBags}</p>
+          <p className="rr-line">Bags taken: {set.bagsTaken ?? set.totalBags - set.balanceBags}</p>
           <p className="rr-line">Balance bags: {set.balanceBags}</p>
+          {set.sharedTaken ? <p className="rr-line"><span className="shared-badge">+ {set.sharedTaken} bags from shared wagon</span></p> : null}
           <div className="table-wrap">
             <table>
               <thead>
                 <tr><th>Wagon no</th><th>Articles</th><th>Balance bags</th></tr>
               </thead>
               <tbody>
-                {(set.wagons || []).map((wagon) => (
+                {(set.wagons || []).filter((wagon) => !wagon.shared).map((wagon) => (
                   <tr key={wagon.id}>
                     <td>{wagon.wagonNo}</td>
                     <td>{wagon.articleCount}</td>
@@ -125,6 +128,16 @@ export default function ClosedLoad() {
               </tbody>
             </table>
           </div>
+        </section>
+      ))}
+      {/* Shared wagons: separate from the sets, with their own balance. */}
+      {sharedWagonsOf(report.sets, report.sharedWagons).map((wagon) => (
+        <section className="card section shared-row" key={`shared-${wagon.id}`}>
+          <h2>Shared wagon {wagon.wagonNo} · Sets {wagon.setNos.join(',')}</h2>
+          <p className="rr-line">Total bags: {wagon.totalBags}</p>
+          <p className="rr-line">Bags taken: {wagon.bagsTaken}</p>
+          <p className="rr-line">Balance bags: {wagon.balanceBags}</p>
+          <p className="rr-line"><span className="shared-badge">{wagon.bySet.map((part) => `Set ${part.setNo}: ${part.bags}`).join(' · ')}</span></p>
         </section>
       ))}
       <section className="card">
