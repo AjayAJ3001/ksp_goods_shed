@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { checkWagons, declaredFigures } from './rrCheck.js';
 
 const require = createRequire(import.meta.url);
 const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -141,6 +142,12 @@ function extractWagons(items) {
   return wagons;
 }
 
+/** Articles in the "Total:" row under the wagon table. */
+function tableTotalFrom(lines) {
+  const total = lines.map((line) => line.match(/^Total\s*:\s*(\d{2,8})\b/i)).find(Boolean);
+  return total ? Number(total[1]) : null;
+}
+
 export async function parseEtRr(buffer) {
   const doc = await pdfjs.getDocument({
     data: new Uint8Array(buffer),
@@ -188,6 +195,8 @@ export async function parseEtRr(buffer) {
         rrLine: header.line,
         commodityLine: `Commodity Description: ${commodityDescription}`,
         wagons,
+        // Wagons read vs the RR's own "Wagons:", "No of Articles:" and "Total:" figures.
+        check: checkWagons(wagons, declaredFigures(text), tableTotalFrom(lines)),
       };
     }
     textError = new Error(

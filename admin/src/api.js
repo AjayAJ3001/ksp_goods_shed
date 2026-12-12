@@ -37,7 +37,12 @@ export async function api(path, options = {}) {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(body);
   }
-  const response = await fetch(apiUrl(path), { ...options, headers, body });
+  let response;
+  try {
+    response = await fetch(apiUrl(path), { ...options, headers, body });
+  } catch {
+    throw new Error('Cannot reach the server. Check the backend is running (npm run dev in the backend folder) and try again.');
+  }
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) {
     clearSession();

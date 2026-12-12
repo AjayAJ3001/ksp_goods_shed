@@ -50,3 +50,6 @@ Desktop.ini
 
 # TypeScript
 *.tsbuildinfo
+
+# Sample RR PDFs for npm run check-rr (contain party / GST details)
+backend/test-rr/

@@ -8,6 +8,7 @@ export default function Upload() {
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
 
   async function uploadPdf(event) {
     event.preventDefault();
@@ -19,6 +20,7 @@ export default function Upload() {
       body.append('file', file);
       const data = await api('/api/receipts/upload', { method: 'POST', body });
       setReceipt(data.receipt);
+      setConfirmed(false);
     } catch (err) {
       setReceipt(null);
       setError(err.message);
@@ -33,7 +35,7 @@ export default function Upload() {
     try {
       const saved = await api('/api/receipts/submit', {
         method: 'POST',
-        body: { pendingId: receipt.pendingId, draft: true },
+        body: { pendingId: receipt.pendingId, draft: true, confirmMismatch: confirmed },
       });
       navigate(`/receipts/${saved.receipt.id}?new=1`);
     } catch (err) {
@@ -68,11 +70,19 @@ export default function Upload() {
           <section className="card section">
             <p className="rr-line">{receipt.rrLine}</p>
             <p className="rr-line">{receipt.commodityLine}</p>
-            <p className="meta">
-              {receipt.wagonCount} wagons · {receipt.wagons.reduce((sum, wagon) => sum + Number(wagon.articleCount || 0), 0)} bags
-            </p>
+            <CheckLine check={receipt.check} wagons={receipt.wagons} />
+            {receipt.check && !receipt.check.ok ? (
+              <div className="banner" style={{ marginTop: 10 }}>
+                <strong>The wagon list read from the PDF does not match the RR.</strong>
+                {receipt.check.problems.map((problem) => <div key={problem}>{problem}</div>)}
+                <label style={{ display: 'flex', gap: 8, marginTop: 8, fontWeight: 700 }}>
+                  <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                  I checked the wagon list against the PDF. Save anyway.
+                </label>
+              </div>
+            ) : null}
             <div className="tools" style={{ marginTop: 12 }}>
-              <button className="btn" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save RR'}</button>
+              <button className="btn" type="button" disabled={busy || (receipt.check && !receipt.check.ok && !confirmed)} onClick={save}>{busy ? 'Saving…' : 'Save RR'}</button>
               <button className="btn ghost" type="button" disabled={busy} onClick={() => { setReceipt(null); setError(''); }}>Cancel</button>
               <Link className="btn ghost" to="/receipts">RR register</Link>
             </div>
@@ -99,5 +109,18 @@ export default function Upload() {
         </div>
       )}
     </div>
+  );
+}
+
+/** Wagons and bags: as printed on the RR vs as read from the PDF. */
+function CheckLine({ check, wagons }) {
+  const readWagons = wagons.length;
+  const readBags = wagons.reduce((sum, wagon) => sum + Number(wagon.articleCount || 0), 0);
+  if (!check) return <p className="meta">{readWagons} wagons · {readBags} bags</p>;
+  const mark = check.ok ? '✓' : '✗';
+  return (
+    <p className="meta" style={{ fontWeight: 700, color: check.ok ? '#15803d' : '#dc2626' }}>
+      {mark} Wagons: RR {check.expectedWagons ?? '?'} · read {readWagons} &nbsp;|&nbsp; Bags: RR {check.expectedArticles ?? '?'} · read {readBags}
+    </p>
   );
 }

@@ -819,7 +819,9 @@ app.post('/api/receipts/upload', requireAuth, upload.single('file'), async (req,
         commodityLine: parsed.commodityLine,
         partyName: '',
         status: 'preview',
-        wagonCount: parsed.wagons.length,
+        wagonCount: parsed.check?.expectedWagons ?? parsed.wagons.length,
+        // Wagons read vs the RR's own wagon count and total bags (see rrCheck.js).
+        check: parsed.check || null,
         wagons: parsed.wagons.map((wagon) => ({ ...wagon, id: wagon.sno })),
       },
     });
@@ -833,6 +835,15 @@ app.post('/api/receipts/submit', requireAuth, async (req, res, next) => {
   try {
     const pending = readPending(req.body.pendingId, req.user.id);
     if (!pending) return res.status(400).json({ error: 'Upload the PDF again, then enter the set no.' });
+
+    // A wagon list that does not match the RR's own figures is never saved without the user confirming it.
+    const check = pending.meta.parsed.check;
+    if (check && !check.ok && !req.body.confirmMismatch) {
+      return res.status(409).json({
+        error: `The wagon list read from the PDF does not match the RR. ${check.problems.join(' ')} Check it against the PDF and confirm to save anyway.`,
+        check,
+      });
+    }
 
     const draft = Boolean(req.body.draft);
     const partyName = String(req.body.partyName || '').trim() ? await savedPartyName(req.body.partyName) : '';

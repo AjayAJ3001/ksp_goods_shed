@@ -7,7 +7,8 @@
     "predev": "node scripts/free-port.js",
     "dev": "node --watch src/index.js",
     "prestart": "node scripts/free-port.js",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "check-rr": "node scripts/check-rr.mjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.0",
